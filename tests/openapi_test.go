@@ -178,6 +178,12 @@ func TestOpenAPI_UIEscapesSpecURL(t *testing.T) {
 			rec.Body.String(),
 		)
 	}
+	if !strings.Contains(
+		rec.Header().Get("Content-Security-Policy"),
+		"script-src 'self' https://cdnjs.cloudflare.com 'nonce-",
+	) {
+		t.Fatal("Swagger UI did not set a nonce-based CSP")
+	}
 
 	rec = httptest.NewRecorder()
 	app.RedocUIHandler(`/openapi.json" onload="alert(1)`).ServeHTTP(
@@ -186,6 +192,9 @@ func TestOpenAPI_UIEscapesSpecURL(t *testing.T) {
 	)
 	if strings.Contains(rec.Body.String(), `" onload="`) {
 		t.Fatal("Redoc UI rendered an unescaped attribute value")
+	}
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "https://cdn.redoc.ly") {
+		t.Fatal("Redoc UI did not set a CSP for its pinned script")
 	}
 }
 

@@ -27,6 +27,8 @@ func main() {
 		Scheme:       "bearer",
 		BearerFormat: "JWT",
 	})
+	// RequireBearer checks only the credential shape. Real applications must
+	// add token verification and authorization policy in their own middleware.
 
 	// Apply security metadata to route
 	if err := aku.Get(

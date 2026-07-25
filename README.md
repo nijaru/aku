@@ -1,14 +1,15 @@
 # Aku
 
 > [!IMPORTANT]
-> **Aku** is a high-performance, typesafe web framework for the latest stable Go release, currently Go 1.26.5, designed specifically for building APIs.
+> **Aku** is an API-first, typesafe Go web framework built on the standard library's `net/http`, designed for building APIs and web backends.
 
-Aku bridges the gap between the standard library's `net/http` and the ergonomics of modern frameworks like FastAPI or Axum. It uses Go's type system to automate request extraction, validation, and documentation without sacrificing compatibility.
+Aku sits between raw `net/http` and full-stack application frameworks. It gives you typed request and response contracts, validation, and OpenAPI while remaining a standard `http.Handler`. You can use its HTTP features as a framework or compose them with ordinary Go handlers, middleware, databases, authentication, templates, and frontend tooling.
 
 ## Features
 
 - **Standard Library First**: Built on `net/http` and Go's modern `http.ServeMux`. Pure `http.Handler` compatibility.
-- **Typesafe Extraction**: Automatically map Path, Query, Header, Form, and Body into a single request struct.
+- **Library-like Composition**: Aku owns the API boundary without owning your application architecture or infrastructure choices.
+- **Typesafe Extraction**: Automatically map Path, Query, Header, Cookie, Form, and JSON Body into a single request struct.
 - **Precompiled Extraction Plans**: Reflection inspects handler types at registration; request handling reuses the resulting binding plan and coercers.
 - **Automatic OpenAPI 3.0**: Generates documentation, including schemas and security requirements, from your Go types.
 - **Validation**: Support for `go-playground/validator` tags (opt in with `WithValidator`) and explicit `Validate() error` hooks.
@@ -146,9 +147,34 @@ explicit `Validate() error` hooks run without that option:
 app := aku.New(aku.WithValidator(validator.New()))
 ```
 
-Typed JSON and form bodies are not size-limited by default because payload budgets
-are application-specific. Add `middleware.BodySizeLimit` before serving routes that
-accept request bodies.
+Typed JSON bodies default to a 1 MiB framework limit. Set `WithMaxBodyBytes` to
+change or disable that limit; `middleware.BodySizeLimit` remains available when
+the same policy must also cover standard handlers and form uploads. JSON bodies
+require `application/json` or a `+json` media type, and `WithStrictJSON` rejects
+unknown object fields.
+
+Request cookies use a first-class `Cookie` section:
+
+```go
+type Request struct {
+	Cookie struct {
+		Session string `cookie:"session"`
+	}
+}
+```
+
+Sessions, CSRF, signing, and identity policy remain application or middleware
+concerns.
+
+Typed responses remain JSON by default. Use an explicit output struct when the
+response needs status, headers, cookies, or a non-JSON body:
+
+```go
+type Response struct {
+	Status int `status:""`
+	Body   aku.HTML `body:""`
+}
+```
 
 ## Middleware
 

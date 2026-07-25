@@ -75,9 +75,10 @@ func validAuthDestination(typ reflect.Type, fieldName string) bool {
 }
 
 // compileAuth creates an internalExtractor for the Auth section of the request struct.
-// Auth fields extract authentication credentials (Bearer tokens, API keys) from
-// the request. They don't appear in OpenAPI parameters — instead, they produce
-// AuthScheme entries for security definitions.
+// Auth fields extract credential-shaped values (Bearer tokens, API keys) from
+// the request. They do not verify credentials or authorize a subject. They don't
+// appear in OpenAPI parameters; instead, they produce AuthScheme entries for
+// security definitions.
 func compileAuth(sectionIdx int, typ reflect.Type) (internalExtractor, []AuthScheme) {
 	if typ.Kind() != reflect.Struct {
 		return func(ctx context.Context, r *http.Request, v reflect.Value, cfg *Config) error { return nil }, nil
@@ -287,7 +288,8 @@ func compileAuth(sectionIdx int, typ reflect.Type) (internalExtractor, []AuthSch
 					f.SetString(val)
 				} else if f.Kind() == reflect.Struct {
 					tokenField := f.FieldByName("Key")
-					if tokenField.IsValid() && tokenField.CanSet() && tokenField.Kind() == reflect.String {
+					if tokenField.IsValid() && tokenField.CanSet() &&
+						tokenField.Kind() == reflect.String {
 						tokenField.SetString(val)
 					}
 				}

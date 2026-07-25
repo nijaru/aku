@@ -3,6 +3,7 @@ package aku
 import (
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/nijaru/aku/internal/bind"
 )
@@ -62,4 +63,38 @@ type Event struct {
 // SSE represents a Server-Sent Events response.
 type SSE struct {
 	Events <-chan Event
+}
+
+// Text is a plain-text response body. Use it in an output field tagged
+// `body:""` when the response is not JSON.
+type Text string
+
+// HTML is an HTML response body. The caller is responsible for producing safe
+// HTML; Aku only sets the response media type.
+type HTML string
+
+// Bytes is an arbitrary byte response body. Set ContentType on the enclosing
+// response when the default application/octet-stream is not appropriate.
+type Bytes []byte
+
+// Redirect is an explicit redirect response body. Status must be a 3xx code;
+// when it is zero, StatusFound is used.
+type Redirect struct {
+	Location string
+	Status   int
+}
+
+// FileResponse describes a seekable file-like response. Aku uses ServeContent
+// so range requests, conditional requests, and content length follow the
+// standard library behavior.
+type FileResponse struct {
+	Content     io.ReadSeeker
+	Name        string
+	ModTime     time.Time
+	ContentType string
+}
+
+// NoContent is an explicit empty response. Status defaults to 204.
+type NoContent struct {
+	Status int
 }

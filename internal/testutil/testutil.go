@@ -108,6 +108,9 @@ func (r *RequestBuilder) WithBody(body io.Reader) *RequestBuilder {
 		r.tester.t.Fatalf("failed to read request body: %v", err)
 	}
 	r.body = data
+	if r.header.Get("Content-Type") == "" {
+		r.header.Set("Content-Type", "application/json")
+	}
 	return r
 }
 

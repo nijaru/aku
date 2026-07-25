@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/nijaru/aku/internal/bind"
+	"github.com/nijaru/aku/internal/contract"
 	"github.com/nijaru/aku/internal/render"
 	"github.com/nijaru/aku/problem"
 )
@@ -127,15 +128,14 @@ func register[In any, Out any](
 		opt(&meta)
 	}
 
-	// Pre-determine response type for optimization.
-	outType := reflect.TypeFor[Out]()
-	isReader := outType.Implements(reflect.TypeFor[io.Reader]())
-	baseOutType := outType
-	for baseOutType.Kind() == reflect.Pointer {
-		baseOutType = baseOutType.Elem()
+	// Compile the response plan once at startup. Plain outputs remain JSON;
+	// tagged output structs opt into explicit HTTP metadata.
+	responsePlan, err := compileResponse[Out](meta.status)
+	if err != nil {
+		return err
 	}
-	isStream := baseOutType == reflect.TypeFor[Stream]()
-	isSSE := baseOutType == reflect.TypeFor[SSE]()
+	outType := reflect.TypeFor[Out]()
+	bindConfig := app.bindConfigSnapshot()
 
 	// Type to cache the reflect.Value and pointer together.
 	type PooledIn struct {
@@ -166,23 +166,40 @@ func register[In any, Out any](
 		}()
 
 		// 1. Extract and bind parameters.
-		if err := extractor(r.Context(), r, in, pooled.val, app.bindConfig); err != nil {
+		if err := extractor(r.Context(), r, in, pooled.val, &bindConfig); err != nil {
 			if bindErr, ok := errors.AsType[*bind.BindError](err); ok {
-				if bindErr.Source == "auth" {
+				if bindErr.Source == "body" &&
+					errors.Is(bindErr.Err, bind.ErrUnsupportedMediaType) {
+					handleError(app, w, r, problem.Problemf(
+						http.StatusUnsupportedMediaType,
+						"Unsupported Media Type",
+						"request body must use application/json or a +json media type",
+					))
+				} else if bindErr.Source == "auth" {
 					if bindErr.Challenge != "" {
 						w.Header().Set("WWW-Authenticate", bindErr.Challenge)
 					}
 					handleError(app, w, r, problem.Unauthorized(bindErr.Err.Error()))
-				} else if _, ok := errors.AsType[*http.MaxBytesError](bindErr.Err); ok {
+				} else if _, ok := errors.AsType[*http.MaxBytesError](
+					bindErr.Err,
+				); ok {
 					handleError(app, w, r, bindErr.Err)
 				} else {
-					handleError(app, w, r, problem.ValidationProblem("Request extraction or validation failed", []problem.InvalidParam{
-						{
-							Name:   bindErr.Field,
-							In:     bindErr.Source,
-							Reason: bindErr.Err.Error(),
-						},
-					}))
+					handleError(
+						app,
+						w,
+						r,
+						problem.ValidationProblem(
+							"Request extraction or validation failed",
+							[]problem.InvalidParam{
+								{
+									Name:   bindErr.Field,
+									In:     bindErr.Source,
+									Reason: bindErr.Err.Error(),
+								},
+							},
+						),
+					)
 				}
 			} else {
 				if prob, ok := errors.AsType[*problem.Details](err); ok {
@@ -221,88 +238,10 @@ func register[In any, Out any](
 			return
 		}
 
-		// 4. Render success response.
-		if meta.status == http.StatusNoContent {
-			w.WriteHeader(http.StatusNoContent)
-			return
+		// 4. Render the compiled success response.
+		if err := responsePlan.write(w, r, out); err != nil {
+			handleResponseWriteError(app, w, r, err)
 		}
-
-		// Handle streaming and special types
-		if isReader {
-			reader, ok := any(out).(io.Reader)
-			if !ok || isNilReader(reader) {
-				handleError(
-					app,
-					w,
-					r,
-					problem.InternalServerError("reader response is nil"),
-				)
-				return
-			}
-			render.Reader(w, meta.status, reader, "application/octet-stream")
-			return
-		}
-		if isStream {
-			s, ok := streamResponse(out)
-			if !ok || s.Reader == nil {
-				handleError(
-					app,
-					w,
-					r,
-					problem.Problemf(
-						http.StatusInternalServerError,
-						"Internal Server Error",
-						"stream response is nil",
-					),
-				)
-				return
-			}
-			render.Reader(w, meta.status, s.Reader, s.ContentType)
-			return
-		}
-		if isSSE {
-			sse, ok := sseResponse(out)
-			if !ok || sse.Events == nil {
-				handleError(
-					app,
-					w,
-					r,
-					problem.Problemf(
-						http.StatusInternalServerError,
-						"Internal Server Error",
-						"sse response is nil",
-					),
-				)
-				return
-			}
-			events := make(chan render.SSEEvent)
-			go func() {
-				defer close(events)
-				for {
-					select {
-					case <-r.Context().Done():
-						return
-					case e, ok := <-sse.Events:
-						if !ok {
-							return
-						}
-						select {
-						case <-r.Context().Done():
-							return
-						case events <- render.SSEEvent{
-							ID:    e.ID,
-							Event: e.Event,
-							Data:  e.Data,
-						}:
-						}
-					}
-				}
-			}()
-			render.SSE(w, r, events)
-			return
-		}
-
-		render.JSON(w, meta.status, out)
 	})
 
 	// Apply route-local middleware, then group middleware.
@@ -328,6 +267,20 @@ func register[In any, Out any](
 			slices.Clone(groupMW),
 			meta.middleware...,
 		),
+		operation: &contract.Operation{
+			Method:      method,
+			Pattern:     fullPattern,
+			Status:      meta.status,
+			Summary:     meta.summary,
+			Description: meta.description,
+			OperationID: meta.operationID,
+			Deprecated:  meta.deprecated,
+			Internal:    meta.internal,
+			Tags:        slices.Clone(meta.tags),
+			Security:    cloneSecurity(meta.security),
+			Request:     schema,
+			Response:    responsePlan.descriptor(),
+		},
 	}
 	if err := bind.ValidatePathPattern(fullPattern, schema); err != nil {
 		return err
@@ -384,18 +337,18 @@ func registerAuthSecurity(app *App, route *Route, auths []bind.AuthScheme) {
 	if len(route.Security) == 0 && len(required) > 0 {
 		route.Security = []map[string][]string{required}
 	}
+	if route.operation != nil {
+		route.operation.Security = cloneSecurity(route.Security)
+	}
 	app.openapiVersion++
 }
 
 func handleError(app *App, w http.ResponseWriter, r *http.Request, err error) {
 	app.mu.RLock()
-	observers := slices.Clone(app.errorObservers)
 	errorHandler := app.errorHandler
 	app.mu.RUnlock()
 
-	for _, observer := range observers {
-		observer(r.Context(), err)
-	}
+	app.observeError(r.Context(), err)
 
 	if errorHandler != nil {
 		errorHandler(w, r, err)
@@ -414,7 +367,11 @@ func handleError(app *App, w http.ResponseWriter, r *http.Request, err error) {
 		)
 	} else {
 		// Default behavior for non-Problem errors
-		render.Problem(w, http.StatusInternalServerError, problem.InternalServerError("internal server error"))
+		render.Problem(
+			w,
+			http.StatusInternalServerError,
+			problem.InternalServerError("internal server error"),
+		)
 	}
 }
 

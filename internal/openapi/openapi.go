@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nijaru/aku/internal/bind"
+	"github.com/nijaru/aku/internal/contract"
 )
 
 // Document represents an OpenAPI 3.0.3 document.
@@ -64,12 +67,19 @@ type Parameter struct {
 }
 
 type RequestBody struct {
-	Content map[string]MediaType `json:"content"`
+	Content  map[string]MediaType `json:"content"`
+	Required bool                 `json:"required,omitempty"`
 }
 
 type Response struct {
 	Description string               `json:"description"`
 	Content     map[string]MediaType `json:"content,omitempty"`
+	Headers     map[string]Header    `json:"headers,omitempty"`
+}
+
+type Header struct {
+	Description string `json:"description,omitempty"`
+	Schema      Schema `json:"schema"`
 }
 
 type MediaType struct {
@@ -191,6 +201,7 @@ func Generate(
 							Schema: g.reflectToSchema(schema.Body),
 						},
 					},
+					Required: schema.BodyRequired,
 				}
 			}
 
@@ -260,6 +271,7 @@ func Generate(
 			}
 		}
 		op.Responses[statusStr] = res
+		addProblemResponses(g, op)
 
 		method := strings.ToLower(r.GetMethod())
 		g.doc.Paths[pattern][method] = op
@@ -272,6 +284,225 @@ type generator struct {
 	doc *Document
 }
 
+// GenerateOperations projects the immutable registration-time operation
+// descriptors into OpenAPI. Runtime route inference is kept in Generate for
+// compatibility with callers that provide their own Route values; App uses
+// this function so its runtime and documentation paths share the descriptor.
+func GenerateOperations(
+	title, version string,
+	operations []*contract.Operation,
+	securitySchemes map[string]SecurityScheme,
+) *Document {
+	g := &generator{doc: newDocument(title, version, securitySchemes)}
+	for _, operation := range operations {
+		g.addOperation(operation)
+	}
+	return g.doc
+}
+
+func newDocument(title, version string, securitySchemes map[string]SecurityScheme) *Document {
+	return &Document{
+		OpenAPI: "3.0.3",
+		Info: Info{
+			Title:   title,
+			Version: version,
+		},
+		Paths: make(map[string]PathItem),
+		Components: &Components{
+			Schemas:         make(map[string]Schema),
+			SecuritySchemes: securitySchemes,
+		},
+	}
+}
+
+func (g *generator) addOperation(operation *contract.Operation) {
+	if operation == nil || operation.Internal {
+		return
+	}
+	pattern := operation.Pattern
+	if _, ok := g.doc.Paths[pattern]; !ok {
+		g.doc.Paths[pattern] = make(PathItem)
+	}
+	op := &Operation{
+		Summary:     operation.Summary,
+		Description: operation.Description,
+		OperationID: operation.OperationID,
+		Deprecated:  operation.Deprecated,
+		Tags:        slices.Clone(operation.Tags),
+		Responses:   make(map[string]Response),
+		Security:    cloneSecurity(operation.Security),
+	}
+
+	schema := operation.Request
+	if schema != nil {
+		for _, p := range schema.Parameters {
+			if p.In == "form" || p.In == "context" {
+				continue
+			}
+			ps := g.reflectToSchema(p.Type)
+			g.applyValidation(&ps, p.Validate)
+			if p.Example != "" {
+				ps.Example = p.Example
+			}
+			required := p.Required
+			if p.In == "path" {
+				required = true
+			}
+			op.Parameters = append(op.Parameters, Parameter{
+				Name:     p.Name,
+				In:       p.In,
+				Required: required,
+				Schema:   ps,
+			})
+		}
+
+		if schema.Body != nil {
+			op.RequestBody = &RequestBody{Content: map[string]MediaType{
+				"application/json": {Schema: g.reflectToSchema(schema.Body)},
+			}, Required: schema.BodyRequired}
+		}
+		formProps := make(map[string]Schema)
+		var formRequired []string
+		for _, p := range schema.Parameters {
+			if p.In != "form" {
+				continue
+			}
+			ps := g.reflectToSchema(p.Type)
+			g.applyValidation(&ps, p.Validate)
+			formProps[p.Name] = ps
+			if p.Required {
+				formRequired = append(formRequired, p.Name)
+			}
+		}
+		if len(formProps) > 0 {
+			if op.RequestBody == nil {
+				op.RequestBody = &RequestBody{Content: make(map[string]MediaType)}
+			}
+			op.RequestBody.Content["multipart/form-data"] = MediaType{Schema: Schema{
+				Type:       "object",
+				Properties: formProps,
+				Required:   formRequired,
+			}}
+		}
+	}
+
+	responseContract := operation.Response
+	status := responseContract.Status
+	if status == 0 {
+		status = operation.Status
+	}
+	if status == 0 {
+		status = http.StatusOK
+	}
+	response := Response{Description: "Success"}
+	for _, field := range responseContract.Fields {
+		switch field.Kind {
+		case "header":
+			if response.Headers == nil {
+				response.Headers = make(map[string]Header)
+			}
+			response.Headers[field.Name] = Header{Schema: g.reflectToSchema(field.Type)}
+		case "cookie":
+			if response.Headers == nil {
+				response.Headers = make(map[string]Header)
+			}
+			response.Headers["Set-Cookie"] = Header{Schema: Schema{Type: "string"}}
+		}
+	}
+	if responseContract.Kind == "redirect" {
+		if response.Headers == nil {
+			response.Headers = make(map[string]Header)
+		}
+		response.Headers["Location"] = Header{Schema: Schema{Type: "string", Format: "uri"}}
+	}
+	hasBody := responseContract.BodyType != nil || responseContract.Kind == "reader" ||
+		responseContract.Kind == "stream" ||
+		responseContract.Kind == "sse"
+	if status != http.StatusNoContent && hasBody && responseContract.Kind != "raw" &&
+		responseContract.Kind != "redirect" &&
+		responseContract.Kind != "no-content" &&
+		responseContract.Kind != "upgrade" {
+		mediaType := responseContract.ContentType
+		if mediaType == "" {
+			mediaType = "application/json"
+		}
+		outSchema := g.reflectToSchema(responseContract.BodyType)
+		switch responseContract.Kind {
+		case "reader", "stream", "bytes", "file":
+			outSchema = Schema{Type: "string", Format: "binary"}
+		case "sse":
+			outSchema = Schema{Type: "string"}
+		}
+		response.Content = map[string]MediaType{mediaType: {Schema: outSchema}}
+	}
+	statusKey := fmt.Sprintf("%d", status)
+	if responseContract.DynamicStatus {
+		statusKey = "default"
+	}
+	op.Responses[statusKey] = response
+	addProblemResponses(g, op)
+	g.doc.Paths[pattern][strings.ToLower(operation.Method)] = op
+}
+
+func addProblemResponses(g *generator, operation *Operation) {
+	for _, status := range []int{
+		http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusRequestEntityTooLarge,
+		http.StatusUnsupportedMediaType,
+		http.StatusUnprocessableEntity,
+		http.StatusInternalServerError,
+	} {
+		statusKey := strconv.Itoa(status)
+		if _, exists := operation.Responses[statusKey]; exists {
+			continue
+		}
+		operation.Responses[statusKey] = Response{
+			Description: http.StatusText(status),
+			Content: map[string]MediaType{
+				"application/problem+json": {Schema: problemSchema()},
+			},
+		}
+	}
+}
+
+func problemSchema() Schema {
+	return Schema{
+		Type: "object",
+		Properties: map[string]Schema{
+			"type":   {Type: "string"},
+			"title":  {Type: "string"},
+			"status": {Type: "integer"},
+			"detail": {Type: "string"},
+			"invalid_params": {
+				Type: "array",
+				Items: &Schema{
+					Type: "object",
+					Properties: map[string]Schema{
+						"name":   {Type: "string"},
+						"in":     {Type: "string"},
+						"reason": {Type: "string"},
+					},
+				},
+			},
+		},
+	}
+}
+
+func cloneSecurity(security []map[string][]string) []map[string][]string {
+	if security == nil {
+		return nil
+	}
+	clone := make([]map[string][]string, len(security))
+	for i, requirement := range security {
+		clone[i] = make(map[string][]string, len(requirement))
+		for name, scopes := range requirement {
+			clone[i][name] = slices.Clone(scopes)
+		}
+	}
+	return clone
+}
+
 func (g *generator) reflectToSchema(t reflect.Type) Schema {
 	if t == nil {
 		return Schema{}
@@ -282,8 +513,7 @@ func (g *generator) reflectToSchema(t reflect.Type) Schema {
 		t = t.Elem()
 	}
 
-	if original.Implements(reflect.TypeFor[io.Reader]()) ||
-		reflect.PointerTo(t).Implements(reflect.TypeFor[io.Reader]()) {
+	if original.Implements(reflect.TypeFor[io.Reader]()) {
 		return Schema{Type: "string", Format: "binary"}
 	}
 

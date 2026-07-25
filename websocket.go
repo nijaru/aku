@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/go-playground/validator/v10"
 	"github.com/nijaru/aku/internal/bind"
+	"github.com/nijaru/aku/internal/contract"
 	"github.com/nijaru/aku/problem"
 )
 
@@ -58,6 +59,7 @@ func WS[In any, Msg any](
 
 	// Compile the extractor and schema once at startup.
 	extractor, schema := bind.Compiler[In]()
+	bindConfig := app.bindConfigSnapshot()
 	meta.schema = schema
 
 	// Extract custom messages from the input struct (Query, Path, etc.)
@@ -92,7 +94,7 @@ func WS[In any, Msg any](
 		}()
 
 		// 1. Extract and bind parameters from the handshake request.
-		if err := extractor(r.Context(), r, in, pooled.val, app.bindConfig); err != nil {
+		if err := extractor(r.Context(), r, in, pooled.val, &bindConfig); err != nil {
 			if bindErr, ok := errors.AsType[*bind.BindError](err); ok {
 				if bindErr.Source == "auth" {
 					if bindErr.Challenge != "" {
@@ -104,9 +106,16 @@ func WS[In any, Msg any](
 						app,
 						w,
 						r,
-						problem.ValidationProblem("Handshake extraction failed", []problem.InvalidParam{
-							{Name: bindErr.Field, In: bindErr.Source, Reason: bindErr.Err.Error()},
-						}),
+						problem.ValidationProblem(
+							"Handshake extraction failed",
+							[]problem.InvalidParam{
+								{
+									Name:   bindErr.Field,
+									In:     bindErr.Source,
+									Reason: bindErr.Err.Error(),
+								},
+							},
+						),
 					)
 				}
 			} else {
@@ -194,6 +203,23 @@ func WS[In any, Msg any](
 		Tags:        meta.tags,
 		Security:    meta.security,
 		Schema:      schema,
+		operation: &contract.Operation{
+			Method:      http.MethodGet,
+			Pattern:     fullPattern,
+			Status:      http.StatusSwitchingProtocols,
+			Summary:     meta.summary,
+			Description: meta.description,
+			OperationID: meta.operationID,
+			Deprecated:  meta.deprecated,
+			Internal:    meta.internal,
+			Tags:        slices.Clone(meta.tags),
+			Security:    cloneSecurity(meta.security),
+			Request:     schema,
+			Response: contract.Response{
+				Kind:   "upgrade",
+				Status: http.StatusSwitchingProtocols,
+			},
+		},
 		middleware: append(
 			slices.Clone(groupMW),
 			meta.middleware...,

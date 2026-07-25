@@ -54,6 +54,12 @@ func TestReferenceAppSurface(t *testing.T) {
 		if item["id"] != "42" || item["name"] != "Ada" {
 			t.Fatalf("unexpected typed response: %+v", item)
 		}
+		if rec.Header().Get("Location") != "/api/items/42" {
+			t.Fatalf("expected response Location header, got %q", rec.Header().Get("Location"))
+		}
+		if !strings.Contains(rec.Header().Get("Set-Cookie"), "aku-example=1") {
+			t.Fatalf("expected example response cookie, got %q", rec.Header().Get("Set-Cookie"))
+		}
 
 		spec := httptest.NewRecorder()
 		app.ServeHTTP(spec, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))

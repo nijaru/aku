@@ -59,6 +59,7 @@ func TestBodySizeLimit_UnknownLengthReturns413(t *testing.T) {
 		"/limited-body",
 		bytes.NewBufferString(`{"message":"too large"}`),
 	)
+	req.Header.Set("Content-Type", "application/json")
 	req.ContentLength = -1
 	rec := httptest.NewRecorder()
 

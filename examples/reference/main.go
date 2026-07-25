@@ -30,6 +30,9 @@ type itemRequest struct {
 	Auth struct {
 		Token auth.Bearer
 	}
+	Cookie struct {
+		Session string `cookie:"session" aku:"optional"`
+	}
 	Path struct {
 		ID string `path:"id"`
 	}
@@ -61,8 +64,23 @@ type uploadResponse struct {
 	ContentType string `json:"content_type"`
 }
 
-func createItem(_ context.Context, in itemRequest) (item, error) {
-	return item{ID: in.Path.ID, Name: in.Body.Name}, nil
+type createItemResponse struct {
+	Status    int         `status:""`
+	Location  string      `          header:"Location"`
+	SetCookie http.Cookie `                            cookie:""`
+	Body      item        `                                      body:""`
+}
+
+func createItem(_ context.Context, in itemRequest) (createItemResponse, error) {
+	return createItemResponse{
+		Location: "/api/items/" + in.Path.ID,
+		SetCookie: http.Cookie{
+			Name:     "aku-example",
+			Value:    "1",
+			HttpOnly: true,
+		},
+		Body: item{ID: in.Path.ID, Name: in.Body.Name},
+	}, nil
 }
 
 func uploadFile(_ context.Context, in uploadRequest) (uploadResponse, error) {

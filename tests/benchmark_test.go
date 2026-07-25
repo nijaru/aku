@@ -108,10 +108,9 @@ func BenchmarkStdlib(b *testing.B) {
 			Page:   page,
 		}
 
-		data, _ := json.Marshal(out)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write(data)
+		_ = json.NewEncoder(w).Encode(out)
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/test/123?filter=active&page=1", nil)
@@ -141,10 +140,9 @@ func BenchmarkStdlibParallel(b *testing.B) {
 			Page:   page,
 		}
 
-		data, _ := json.Marshal(out)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write(data)
+		_ = json.NewEncoder(w).Encode(out)
 	})
 
 	b.ReportAllocs()

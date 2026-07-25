@@ -1,4 +1,4 @@
-// Package auth provides types and middleware for authenticated endpoints in Aku.
+// Package auth provides credential extraction helpers and middleware for Aku.
 //
 // Use with the Auth section of Aku handler inputs:
 //
@@ -32,8 +32,9 @@ type Bearer string
 type APIKey string
 
 // RequireBearer middleware returns 401 if the Authorization header does not
-// contain a valid Bearer token. Intended for group-level or global middleware
-// when you don't need the token value in the handler.
+// contain a syntactically valid Bearer credential. It does not verify the token
+// or authorize a subject; applications must add that policy separately. Use it
+// when a route only needs the credential-shaped header and not its value.
 func RequireBearer() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,8 +48,8 @@ func RequireBearer() func(http.Handler) http.Handler {
 }
 
 // RequireAPIKey middleware returns 401 if the specified header is missing
-// or empty. Use for API-key-protected routes when the key value isn't needed
-// in the handler itself.
+// or empty. It does not verify the key or authorize a subject. Use it when the
+// key value is not needed in the handler itself and verification is elsewhere.
 func RequireAPIKey(headerName string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

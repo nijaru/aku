@@ -255,12 +255,10 @@ func TestFlushCommitsSuccessfulStatus(t *testing.T) {
 		http.MethodGet,
 		"/flush",
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			flusher, ok := w.(http.Flusher)
-			if !ok {
-				t.Error("expected App to preserve http.Flusher")
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Errorf("expected App to preserve ResponseController.Flush: %v", err)
 				return
 			}
-			flusher.Flush()
 			w.WriteHeader(http.StatusInternalServerError)
 		}),
 	)
@@ -339,6 +337,7 @@ func TestRegister_RejectsTrailingJSONBody(t *testing.T) {
 		"/body",
 		strings.NewReader(`{"name":"aku"}{"name":"extra"}`),
 	)
+	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 
 	app.ServeHTTP(rr, req)

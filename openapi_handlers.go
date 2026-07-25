@@ -1,19 +1,25 @@
 package aku
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"html/template"
 	"net/http"
 	"sync"
 
+	"github.com/nijaru/aku/internal/contract"
+	internalopenapi "github.com/nijaru/aku/internal/openapi"
 	"github.com/nijaru/aku/openapi"
 )
 
 // OpenAPIDocument generates an OpenAPI 3.0 document for the application.
 func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 	a.mu.RLock()
-	iroutes := make([]openapi.Route, len(a.routes))
-	for i, r := range a.routes {
-		iroutes[i] = cloneRoute(r)
+	operations := make([]*contract.Operation, 0, len(a.routes))
+	for _, route := range a.routes {
+		if route.operation != nil {
+			operations = append(operations, cloneOperation(route.operation))
+		}
 	}
 
 	schemes := make(map[string]openapi.SecurityScheme, len(a.securitySchemes))
@@ -30,7 +36,7 @@ func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 	}
 	a.mu.RUnlock()
 
-	return openapi.Generate(title, version, iroutes, schemes)
+	return internalopenapi.GenerateOperations(title, version, operations, schemes)
 }
 
 // OpenAPI registers an endpoint that serves the OpenAPI JSON specification.
@@ -111,13 +117,23 @@ func (a *App) SwaggerUIHandler(specURL string) http.Handler {
 	escapedSpecURL := template.JSEscapeString(specURL)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nonce, err := docsNonce()
+		if err != nil {
+			http.Error(
+				w,
+				"failed to initialize documentation security policy",
+				http.StatusInternalServerError,
+			)
+			return
+		}
+		setDocsCSP(w, nonce, "https://cdnjs.cloudflare.com", "https://cdnjs.cloudflare.com", "")
 		html := `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <title>Swagger UI</title>
     <link rel="stylesheet" type="text/css" href="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.32.6/swagger-ui.css" >
-    <style>
+    <style nonce="` + nonce + `">
         html { box-sizing: border-box; overflow-y: scroll; }
         *, *:before, *:after { box-sizing: inherit; }
         body { margin: 0; background: #fafafa; }
@@ -125,9 +141,9 @@ func (a *App) SwaggerUIHandler(specURL string) http.Handler {
 </head>
 <body>
     <div id="swagger-ui"></div>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.32.6/swagger-ui-bundle.js"> </script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.32.6/swagger-ui-standalone-preset.js"> </script>
-    <script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.32.6/swagger-ui-bundle.js" nonce="` + nonce + `"> </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.32.6/swagger-ui-standalone-preset.js" nonce="` + nonce + `"> </script>
+    <script nonce="` + nonce + `">
     window.onload = function() {
       const ui = SwaggerUIBundle({
         url: "` + escapedSpecURL + `",
@@ -156,6 +172,22 @@ func (a *App) RedocUIHandler(specURL string) http.Handler {
 	escapedSpecURL := template.HTMLEscapeString(specURL)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nonce, err := docsNonce()
+		if err != nil {
+			http.Error(
+				w,
+				"failed to initialize documentation security policy",
+				http.StatusInternalServerError,
+			)
+			return
+		}
+		setDocsCSP(
+			w,
+			nonce,
+			"https://cdn.redoc.ly",
+			"https://fonts.googleapis.com",
+			"https://fonts.gstatic.com",
+		)
 		html := `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -163,15 +195,34 @@ func (a *App) RedocUIHandler(specURL string) http.Handler {
     <title>Redoc</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link href="https://fonts.googleapis.com/css?family=Montserrat:300,400,700|Roboto:300,400,700" rel="stylesheet">
-    <style>body { margin: 0; padding: 0; }</style>
+    <style nonce="` + nonce + `">body { margin: 0; padding: 0; }</style>
 </head>
 <body>
     <redoc spec-url="` + escapedSpecURL + `"></redoc>
-    <script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"> </script>
+    <script src="https://cdn.redoc.ly/redoc/v2.5.3/bundles/redoc.standalone.js" nonce="` + nonce + `"> </script>
 </body>
 </html>`
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(html))
 	})
+}
+
+func docsNonce() (string, error) {
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(value[:]), nil
+}
+
+func setDocsCSP(w http.ResponseWriter, nonce, scriptSource, styleSource, fontSource string) {
+	policy := "default-src 'self'; object-src 'none'; base-uri 'none'; " +
+		"script-src 'self' " + scriptSource + " 'nonce-" + nonce + "'; " +
+		"style-src 'self' " + styleSource + " 'nonce-" + nonce + "'; " +
+		"img-src 'self' data:; connect-src 'self'"
+	if fontSource != "" {
+		policy += "; font-src 'self' " + fontSource
+	}
+	w.Header().Set("Content-Security-Policy", policy)
 }

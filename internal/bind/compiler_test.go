@@ -45,7 +45,13 @@ func TestCompiler_OptionalFields(t *testing.T) {
 
 		var in OptionalRequest
 
-		if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+		if err := extractor(
+			context.Background(),
+			req,
+			&in,
+			reflect.ValueOf(&in).Elem(),
+			&bind.Config{},
+		); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
@@ -62,7 +68,13 @@ func TestCompiler_OptionalFields(t *testing.T) {
 
 		var in OptionalRequest
 
-		if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+		if err := extractor(
+			context.Background(),
+			req,
+			&in,
+			reflect.ValueOf(&in).Elem(),
+			&bind.Config{},
+		); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
@@ -94,7 +106,13 @@ func TestCompiler_SliceFields(t *testing.T) {
 
 	var in SliceRequest
 
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -123,7 +141,13 @@ func TestCompiler_QueryFastPathDecodesEncodedKey(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/?filter%5Bname%5D=aku", nil)
 	var in Request
 
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if in.Query.Filter != "aku" {
@@ -143,7 +167,13 @@ func TestCompiler_HeaderLookupIsCaseInsensitive(t *testing.T) {
 	req.Header.Set("X-API-KEY", "secret")
 	var in Request
 
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if in.Header.APIKey != "secret" {
@@ -162,7 +192,13 @@ func TestCompiler_MapKeyCoercion(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/?value%5B42%5D=aku", nil)
 	var in Request
 
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if in.Query.Values[42] != "aku" {
@@ -238,6 +274,7 @@ func TestCompiler_Validation(t *testing.T) {
 	// Invalid input
 	body := bytes.NewBufferString(`{"age": 16}`)
 	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req.Header.Set("Content-Type", "application/json")
 
 	var in ValidationRequest
 
@@ -252,6 +289,7 @@ func TestCompiler_Validation(t *testing.T) {
 	// Valid input
 	body = bytes.NewBufferString(`{"age": 21}`)
 	req = httptest.NewRequest(http.MethodPost, "/", body)
+	req.Header.Set("Content-Type", "application/json")
 	in = ValidationRequest{}
 
 	err = extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{})
@@ -361,7 +399,13 @@ func TestCompiler_MapFields(t *testing.T) {
 
 	var in MapRequest
 
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -405,7 +449,13 @@ func TestCompiler_NestedStructs(t *testing.T) {
 	)
 	var in NestedRequest
 
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -433,7 +483,13 @@ func TestCompiler_NestedStructsPointer(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/?filter[name]=aku", nil)
 	var in NestedRequest
 
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -444,7 +500,13 @@ func TestCompiler_NestedStructsPointer(t *testing.T) {
 	// 2. Absent
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	in = NestedRequest{}
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if in.Query.Filter != nil {
@@ -471,7 +533,13 @@ func TestCompiler_NestedHeaders(t *testing.T) {
 
 	var in NestedRequest
 
-	if err := extractor(context.Background(), req, &in, reflect.ValueOf(&in).Elem(), &bind.Config{}); err != nil {
+	if err := extractor(
+		context.Background(),
+		req,
+		&in,
+		reflect.ValueOf(&in).Elem(),
+		&bind.Config{},
+	); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+
+	"github.com/nijaru/aku/internal/contract"
 )
 
 // Route represents a registered route and its metadata.
@@ -21,6 +23,7 @@ type Route struct {
 	Schema      *RequestSchema
 	OutputType  reflect.Type
 	middleware  []func(http.Handler) http.Handler
+	operation   *contract.Operation
 }
 
 func (r *Route) GetMethod() string      { return r.Method }
@@ -60,11 +63,29 @@ func cloneRoute(route *Route) *Route {
 	clone.Tags = slices.Clone(route.Tags)
 	clone.Security = cloneSecurity(route.Security)
 	clone.middleware = slices.Clone(route.middleware)
+	clone.operation = cloneOperation(route.operation)
 	if route.Schema != nil {
 		schema := *route.Schema
 		schema.Parameters = slices.Clone(route.Schema.Parameters)
 		schema.Auth = slices.Clone(route.Schema.Auth)
 		clone.Schema = &schema
 	}
+	return &clone
+}
+
+func cloneOperation(operation *contract.Operation) *contract.Operation {
+	if operation == nil {
+		return nil
+	}
+	clone := *operation
+	clone.Tags = slices.Clone(operation.Tags)
+	clone.Security = cloneSecurity(operation.Security)
+	if operation.Request != nil {
+		request := *operation.Request
+		request.Parameters = slices.Clone(operation.Request.Parameters)
+		request.Auth = slices.Clone(operation.Request.Auth)
+		clone.Request = &request
+	}
+	clone.Response.Fields = slices.Clone(operation.Response.Fields)
 	return &clone
 }

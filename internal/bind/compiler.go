@@ -15,8 +15,10 @@ import (
 // Config holds configuration for the binder extractors.
 type Config struct {
 	MaxMultipartMemory int64
+	MaxBodyBytes       int64
 	StrictQuery        bool
 	StrictHeader       bool
+	StrictJSON         bool
 }
 
 // Extractor is a precompiled function that populates an input struct
@@ -28,9 +30,10 @@ type internalExtractor func(context.Context, *http.Request, reflect.Value, *Conf
 
 // Schema describes the structure of an input type for documentation purposes.
 type Schema struct {
-	Parameters []Parameter
-	Body       reflect.Type
-	Auth       []AuthScheme
+	Parameters   []Parameter
+	Body         reflect.Type
+	BodyRequired bool
+	Auth         []AuthScheme
 }
 
 // AuthScheme describes an authentication scheme for OpenAPI documentation
@@ -48,7 +51,7 @@ type AuthScheme struct {
 // Parameter describes a single input parameter from the path, query, or headers.
 type Parameter struct {
 	Name     string
-	In       string // "path", "query", "header", "form"
+	In       string // "path", "query", "header", "cookie", "form"
 	Type     reflect.Type
 	Required bool
 	Validate string
@@ -104,6 +107,13 @@ func Validate[T any]() error {
 				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
 			}
 			if err := validateTaggedFields(field.Type, "header", field.Name); err != nil {
+				return err
+			}
+		case "Cookie":
+			if field.Type.Kind() != reflect.Struct {
+				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
+			}
+			if err := validateTaggedFields(field.Type, "cookie", field.Name); err != nil {
 				return err
 			}
 		case "Form":
@@ -289,13 +299,21 @@ func Compiler[T any]() (Extractor[T], *Schema) {
 			ex, params := compileHeader(i, field.Type)
 			steps = append(steps, internalExtractor(ex))
 			schema.Parameters = append(schema.Parameters, params...)
+		case "Cookie":
+			ex, params := compileCookie(i, field.Type)
+			steps = append(steps, internalExtractor(ex))
+			schema.Parameters = append(schema.Parameters, params...)
 		case "Form":
 			ex, params := compileForm(i, field.Type)
 			steps = append(steps, internalExtractor(ex))
 			schema.Parameters = append(schema.Parameters, params...)
 		case "Body":
-			steps = append(steps, internalExtractor(compileBody(i, field.Type)))
+			steps = append(
+				steps,
+				internalExtractor(compileBody(i, field.Type, fieldRequired(field))),
+			)
 			schema.Body = field.Type
+			schema.BodyRequired = fieldRequired(field)
 		case "Ctx":
 			ex, params := compileCtx(i, field.Type)
 			steps = append(steps, internalExtractor(ex))
@@ -362,7 +380,7 @@ func getCustomMessages(typ reflect.Type, stack map[reflect.Type]bool) map[string
 
 		// Recurse into common Aku sections
 		switch field.Name {
-		case "Path", "Query", "Header", "Form", "Body", "Ctx", "Auth":
+		case "Path", "Query", "Header", "Cookie", "Form", "Body", "Ctx", "Auth":
 			maps.Copy(msgs, getCustomMessages(field.Type, stack))
 			continue
 		}
@@ -374,7 +392,7 @@ func getCustomMessages(typ reflect.Type, stack map[reflect.Type]bool) map[string
 
 		name := field.Name
 		// Check tags in priority order
-		for _, tag := range []string{"json", "query", "header", "path", "form"} {
+		for _, tag := range []string{"json", "query", "header", "cookie", "path", "form"} {
 			if t := field.Tag.Get(tag); t != "" {
 				name = strings.Split(t, ",")[0]
 				break

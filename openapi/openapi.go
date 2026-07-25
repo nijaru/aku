@@ -13,6 +13,7 @@ type (
 	Parameter      = internal.Parameter
 	RequestBody    = internal.RequestBody
 	Response       = internal.Response
+	Header         = internal.Header
 	MediaType      = internal.MediaType
 	Schema         = internal.Schema
 	Route          = internal.Route

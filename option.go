@@ -29,8 +29,8 @@ func WithValidator(v Validator) Option {
 		// If it's the standard go-playground validator, we can make it aware of our tags
 		if gpv, ok := v.(*validator.Validate); ok {
 			gpv.RegisterTagNameFunc(func(fld reflect.StructField) string {
-				// Try JSON first, then Query, then Header, then Path, then Form
-				for _, tag := range []string{"json", "query", "header", "path", "form"} {
+				// Try JSON first, then Query, Header, Cookie, Path, and Form.
+				for _, tag := range []string{"json", "query", "header", "cookie", "path", "form"} {
 					name := strings.Split(fld.Tag.Get(tag), ",")[0]
 					if name != "" && name != "-" {
 						return name
@@ -82,6 +82,25 @@ func WithServerTimeouts(t ServerTimeouts) Option {
 func WithMaxMultipartMemory(max int64) Option {
 	return func(a *App) {
 		a.MaxMultipartMemory = max
+	}
+}
+
+// WithMaxBodyBytes sets the maximum size of a typed JSON request body.
+// A zero value disables the framework limit; middleware can still apply a
+// separate limit to all handlers.
+func WithMaxBodyBytes(max int64) Option {
+	return func(a *App) {
+		a.MaxBodyBytes = max
+	}
+}
+
+// WithStrictJSON rejects unknown JSON object members in typed request bodies.
+func WithStrictJSON() Option {
+	return func(a *App) {
+		if a.bindConfig == nil {
+			a.bindConfig = &bind.Config{}
+		}
+		a.bindConfig.StrictJSON = true
 	}
 }
 

@@ -1,10 +1,11 @@
-// Package aku is a high-performance, typesafe HTTP framework for building APIs
-// on Go's standard library net/http.
+// Package aku is an API-first, typesafe Go web framework for building APIs and
+// web backends on the standard library's net/http.
 //
-// Aku bridges the gap between net/http and the ergonomics of modern frameworks
-// like FastAPI or Axum. It uses Go's type system to automate request extraction,
-// validation, and OpenAPI documentation without sacrificing standard library
-// compatibility.
+// Aku provides typed request and response contracts, validation, and OpenAPI
+// while remaining a standard http.Handler. Its API features can be used as a
+// framework or composed with ordinary Go handlers, middleware, and application
+// packages; Aku does not own databases, authentication, templates, sessions,
+// or frontend tooling.
 //
 // # Quick Start
 //
@@ -45,7 +46,7 @@
 //
 // # Features
 //
-//   - Typesafe request extraction from Path, Query, Header, Form, Body, and Context
+//   - Typesafe request extraction from Path, Query, Header, Cookie, Form, JSON Body, and Context
 //   - Automatic OpenAPI 3.0 generation from Go types
 //   - Precompiled extraction plans and coercers for lower request-time overhead
 //   - Optional validation via go-playground/validator and Validate hooks
@@ -57,6 +58,7 @@ package aku
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -69,6 +71,7 @@ import (
 	"time"
 
 	"github.com/nijaru/aku/internal/bind"
+	"github.com/nijaru/aku/internal/contract"
 	"github.com/nijaru/aku/problem"
 )
 
@@ -85,6 +88,7 @@ type App struct {
 	securitySchemes    map[string]SecurityScheme
 	openapiVersion     uint64
 	MaxMultipartMemory int64
+	MaxBodyBytes       int64
 	ShutdownTimeout    time.Duration
 	ReadHeaderTimeout  time.Duration
 	ReadTimeout        time.Duration
@@ -92,7 +96,11 @@ type App struct {
 	IdleTimeout        time.Duration
 	bindConfig         *bind.Config
 	errorObservers     []func(context.Context, error)
+	serving            bool
 }
+
+// ErrAppFrozen is returned when a route is registered after serving starts.
+var ErrAppFrozen = errors.New("aku: application registration is frozen")
 
 // New creates a new Aku application.
 func New(opts ...Option) *App {
@@ -101,6 +109,7 @@ func New(opts ...Option) *App {
 		registrations:      make(map[string]http.Handler),
 		securitySchemes:    make(map[string]SecurityScheme),
 		MaxMultipartMemory: 32 << 20, // 32MB default
+		MaxBodyBytes:       1 << 20,  // 1MB default for typed JSON bodies
 		ShutdownTimeout:    30 * time.Second,
 		ReadHeaderTimeout:  5 * time.Second,
 		ReadTimeout:        30 * time.Second,
@@ -114,6 +123,7 @@ func New(opts ...Option) *App {
 	}
 
 	a.bindConfig.MaxMultipartMemory = a.MaxMultipartMemory
+	a.bindConfig.MaxBodyBytes = a.MaxBodyBytes
 	a.refreshHandler()
 
 	return a
@@ -123,8 +133,23 @@ func New(opts ...Option) *App {
 func (a *App) Use(mw ...func(http.Handler) http.Handler) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.serving {
+		panic(ErrAppFrozen)
+	}
 	a.middleware = append(a.middleware, mw...)
 	a.refreshHandler()
+}
+
+func (a *App) bindConfigSnapshot() bind.Config {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	config := bind.Config{}
+	if a.bindConfig != nil {
+		config = *a.bindConfig
+	}
+	config.MaxMultipartMemory = a.MaxMultipartMemory
+	config.MaxBodyBytes = a.MaxBodyBytes
+	return config
 }
 
 func (a *App) refreshHandler() {
@@ -177,9 +202,16 @@ func (a *App) registerHandlersLocked(registrations ...handlerRegistration) error
 	if len(registrations) == 0 {
 		return nil
 	}
+	if a.serving {
+		return ErrAppFrozen
+	}
 	if len(registrations) == 1 {
 		registration := registrations[0]
-		if err := registerMuxHandler(a.mux, registration.pattern, registration.handler); err != nil {
+		if err := registerMuxHandler(
+			a.mux,
+			registration.pattern,
+			registration.handler,
+		); err != nil {
 			return err
 		}
 		a.registrations[registration.pattern] = registration.handler
@@ -193,7 +225,11 @@ func (a *App) registerHandlersLocked(registrations ...handlerRegistration) error
 		}
 	}
 	for _, registration := range registrations {
-		if err := registerMuxHandler(preflight, registration.pattern, registration.handler); err != nil {
+		if err := registerMuxHandler(
+			preflight,
+			registration.pattern,
+			registration.handler,
+		); err != nil {
 			return err
 		}
 	}
@@ -245,6 +281,22 @@ func (a *App) handleHTTP(
 		Deprecated:  meta.deprecated,
 		OperationID: meta.operationID,
 		Security:    meta.security,
+		operation: &contract.Operation{
+			Method:      method,
+			Pattern:     pattern,
+			Status:      meta.status,
+			Summary:     meta.summary,
+			Description: meta.description,
+			OperationID: meta.operationID,
+			Deprecated:  meta.deprecated,
+			Internal:    meta.internal,
+			Tags:        slices.Clone(meta.tags),
+			Security:    cloneSecurity(meta.security),
+			Response: contract.Response{
+				Kind:   "raw",
+				Status: meta.status,
+			},
+		},
 		middleware: append(
 			slices.Clone(parentMiddleware),
 			meta.middleware...,
@@ -301,6 +353,9 @@ func (a *App) Routes() []*Route {
 func (a *App) AddSecurityScheme(name string, scheme SecurityScheme) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.serving {
+		panic(ErrAppFrozen)
+	}
 	a.securitySchemes[name] = scheme
 	a.openapiVersion++
 }
@@ -310,6 +365,9 @@ func (a *App) AddSecurityScheme(name string, scheme SecurityScheme) {
 func (a *App) AddErrorObserver(observer func(context.Context, error)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.serving {
+		panic(ErrAppFrozen)
+	}
 	a.errorObservers = append(a.errorObservers, observer)
 }
 
@@ -349,7 +407,12 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if iw.status == http.StatusNotFound {
 			prob = problem.NotFound("The requested resource was not found")
 		} else {
-			prob = problem.Problemf(http.StatusMethodNotAllowed, "Method Not Allowed", "The %s method is not allowed for this resource", r.Method)
+			prob = problem.Problemf(
+				http.StatusMethodNotAllowed,
+				"Method Not Allowed",
+				"The %s method is not allowed for this resource",
+				r.Method,
+			)
 		}
 		handleError(a, w, r, prob)
 	} else if !iw.written && (iw.status == http.StatusNotFound || iw.status == http.StatusMethodNotAllowed) {
@@ -426,6 +489,10 @@ func (i *errorInterceptor) Unwrap() http.ResponseWriter {
 	return i.ResponseWriter
 }
 
+func (i *errorInterceptor) responseCommitted() bool {
+	return i.written || i.hijacked
+}
+
 func (i *errorInterceptor) Flush() {
 	if !i.statusSet {
 		i.status = http.StatusOK
@@ -446,6 +513,7 @@ func (i *errorInterceptor) Flush() {
 // It listens for SIGINT and SIGTERM signals and waits for active requests to finish
 // up to the configured ShutdownTimeout.
 func (a *App) Run(addr string) error {
+	a.freeze()
 	srv := a.server(addr)
 
 	idleConnsClosed := make(chan struct{})
@@ -487,6 +555,12 @@ func (a *App) Run(addr string) error {
 	}
 
 	return nil
+}
+
+func (a *App) freeze() {
+	a.mu.Lock()
+	a.serving = true
+	a.mu.Unlock()
 }
 
 func (a *App) server(addr string) *http.Server {
