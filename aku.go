@@ -266,6 +266,9 @@ func (a *App) handleHTTP(
 	for _, opt := range opts {
 		opt(&meta)
 	}
+	if meta.openapi != nil && len(meta.openapi.Responses) == 0 {
+		return errors.New("OpenAPI operation must define at least one response")
+	}
 
 	finalHandler := wrapHandler(handler, meta.middleware)
 	finalHandler = wrapHandler(finalHandler, parentMiddleware)
@@ -297,6 +300,7 @@ func (a *App) handleHTTP(
 				Status: meta.status,
 			},
 		},
+		openapi: cloneOpenAPIOperation(meta.openapi),
 		middleware: append(
 			slices.Clone(parentMiddleware),
 			meta.middleware...,

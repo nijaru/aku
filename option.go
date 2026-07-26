@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/nijaru/aku/internal/bind"
+	openapiapi "github.com/nijaru/aku/openapi"
 )
 
 // Option configures an App instance.
@@ -140,6 +141,7 @@ type routeMeta struct {
 	security    []map[string][]string
 	middleware  []func(http.Handler) http.Handler
 	schema      *bind.Schema
+	openapi     *openapiapi.Operation
 	spa         bool
 }
 
@@ -216,6 +218,18 @@ func WithSecurity(security ...map[string][]string) RouteOption {
 func WithSecurityName(name string) RouteOption {
 	return func(m *routeMeta) {
 		m.security = append(m.security, map[string][]string{name: {}})
+	}
+}
+
+// WithOpenAPIOperation replaces the generated OpenAPI operation for a route.
+//
+// This is a documentation-only escape hatch for raw handlers or routes whose
+// wire contract cannot be inferred from a typed Aku handler. The route method
+// and pattern still come from registration, and runtime behavior is unchanged.
+// The operation must define at least one response.
+func WithOpenAPIOperation(operation openapiapi.Operation) RouteOption {
+	return func(m *routeMeta) {
+		m.openapi = cloneOpenAPIOperation(&operation)
 	}
 }
 

@@ -190,6 +190,49 @@ aku.Post(app, "/secure", MyHandler,
 )
 ```
 
+## Conventions and Escape Hatches
+
+Aku makes the common API path conventional without requiring an application to
+adopt a project layout or an infrastructure stack. Use the first level that
+matches the route:
+
+1. **Typed handler**: request sections and the output type provide the request,
+   response, validation, and OpenAPI contract.
+2. **Explicit typed response**: output fields tagged with `status`, `header`,
+   `cookie`, or `body` make non-JSON behavior and dynamic metadata local to the
+   response type.
+3. **Standard handler**: `HandleHTTP` and `http.Handler` middleware support
+   third-party handlers, custom protocols, and routes that do not benefit from
+   typed extraction.
+4. **Explicit OpenAPI operation**: `WithOpenAPIOperation` replaces the generated
+   documentation for a route when a raw or custom handler's contract cannot be
+   inferred. The registered method and pattern still win, and runtime behavior
+   does not change. Define at least one response in the explicit operation.
+
+For example, a health handler can keep its ordinary `net/http` implementation
+while publishing a precise response contract:
+
+```go
+import "github.com/nijaru/aku/openapi"
+
+err := app.HandleHTTP(
+	http.MethodGet,
+	"/healthz",
+	healthHandler,
+	aku.WithOpenAPIOperation(openapi.Operation{
+		Summary: "Health status",
+		Responses: map[string]openapi.Response{
+			"200": {Description: "The service is healthy."},
+		},
+	}),
+)
+```
+
+The override is a documentation escape hatch, not a second runtime contract
+system. It keeps the internal operation descriptor authoritative for dispatch
+while letting an application describe behavior that Aku cannot discover from a
+standard handler.
+
 ## Standard Handler Escape Hatches
 
 Aku keeps `http.Handler` compatibility for endpoints that do not need a typed request struct.

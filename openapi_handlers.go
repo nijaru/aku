@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"html/template"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/nijaru/aku/internal/contract"
@@ -16,9 +17,12 @@ import (
 func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 	a.mu.RLock()
 	operations := make([]*contract.Operation, 0, len(a.routes))
+	routes := make([]*Route, 0, len(a.routes))
 	for _, route := range a.routes {
+		clone := cloneRoute(route)
+		routes = append(routes, clone)
 		if route.operation != nil {
-			operations = append(operations, cloneOperation(route.operation))
+			operations = append(operations, clone.operation)
 		}
 	}
 
@@ -36,7 +40,18 @@ func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 	}
 	a.mu.RUnlock()
 
-	return internalopenapi.GenerateOperations(title, version, operations, schemes)
+	doc := internalopenapi.GenerateOperations(title, version, operations, schemes)
+	for _, route := range routes {
+		if route.openapi == nil || route.Internal || route.operation == nil {
+			continue
+		}
+		if doc.Paths[route.Pattern] == nil {
+			doc.Paths[route.Pattern] = make(openapi.PathItem)
+		}
+		op := cloneOpenAPIOperation(route.openapi)
+		doc.Paths[route.Pattern][strings.ToLower(route.Method)] = op
+	}
+	return doc
 }
 
 // OpenAPI registers an endpoint that serves the OpenAPI JSON specification.

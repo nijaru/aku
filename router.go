@@ -127,6 +127,9 @@ func register[In any, Out any](
 	for _, opt := range opts {
 		opt(&meta)
 	}
+	if meta.openapi != nil && len(meta.openapi.Responses) == 0 {
+		return errors.New("OpenAPI operation must define at least one response")
+	}
 
 	// Compile the response plan once at startup. Plain outputs remain JSON;
 	// tagged output structs opt into explicit HTTP metadata.
@@ -281,6 +284,7 @@ func register[In any, Out any](
 			Request:     schema,
 			Response:    responsePlan.descriptor(),
 		},
+		openapi: cloneOpenAPIOperation(meta.openapi),
 	}
 	if err := bind.ValidatePathPattern(fullPattern, schema); err != nil {
 		return err
