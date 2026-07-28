@@ -151,7 +151,9 @@ Typed JSON bodies default to a 1 MiB framework limit. Set `WithMaxBodyBytes` to
 change or disable that limit; `middleware.BodySizeLimit` remains available when
 the same policy must also cover standard handlers and form uploads. JSON bodies
 require `application/json` or a `+json` media type, and `WithStrictJSON` rejects
-unknown object fields.
+unknown object fields. If an existing JSON decoder must accept a concrete vendor
+media type, add it explicitly with `WithJSONRequestMediaTypes`; Aku does not
+register general request codecs.
 
 Request cookies use a first-class `Cookie` section:
 
@@ -167,13 +169,22 @@ Sessions, CSRF, signing, and identity policy remain application or middleware
 concerns.
 
 Typed responses remain JSON by default. Use an explicit output struct when the
-response needs status, headers, cookies, or a non-JSON body:
+response needs status, headers, cookies, or a non-JSON body. Existing JSON,
+text, HTML, bytes, file, stream, and reader serializers can publish a concrete
+custom media type with `WithResponseMediaType`; this changes metadata and the
+`Content-Type` header, not serialization:
 
 ```go
 type Response struct {
 	Status int `status:""`
 	Body   aku.HTML `body:""`
 }
+
+// A vendor JSON response keeps JSON encoding but publishes the vendor type.
+akErr := aku.Get(app, "/report", reportHandler,
+	aku.WithResponseMediaType("application/vnd.example.report+json"),
+)
+_ = akErr
 ```
 
 ## Middleware
@@ -204,7 +215,10 @@ matches the route:
 3. **Standard handler**: `HandleHTTP` and `http.Handler` middleware support
    third-party handlers, custom protocols, and routes that do not benefit from
    typed extraction.
-4. **Explicit OpenAPI operation**: `WithOpenAPIOperation` replaces the generated
+4. **Additive OpenAPI patch**: `WithOpenAPIPatch` adds responses, parameters, or
+   tags while retaining the generated operation. Use it for documented
+   application errors such as 403 or 429.
+5. **Explicit OpenAPI operation**: `WithOpenAPIOperation` replaces the generated
    documentation for a route when a raw or custom handler's contract cannot be
    inferred. The registered method and pattern still win, and runtime behavior
    does not change. Define at least one response in the explicit operation.
@@ -228,10 +242,11 @@ err := app.HandleHTTP(
 )
 ```
 
-The override is a documentation escape hatch, not a second runtime contract
-system. It keeps the internal operation descriptor authoritative for dispatch
-while letting an application describe behavior that Aku cannot discover from a
-standard handler.
+The patch and override are documentation escape hatches, not a second runtime
+contract system. They keep the internal operation descriptor authoritative for
+dispatch while letting an application describe behavior that Aku cannot discover
+from a standard handler. Patches compose in option order; an existing response
+can be enriched with additional media types or headers.
 
 ## Standard Handler Escape Hatches
 
@@ -259,7 +274,8 @@ if err := app.Metrics("/metrics", http.HandlerFunc(func(w http.ResponseWriter, r
 ```
 
 These routes still participate in application, group, and route middleware, and they still feed
-OpenAPI metadata.
+OpenAPI metadata. A raw handler can use `WithResponseMediaType` as a default
+header, but its own explicit header remains authoritative.
 
 All registration methods return an error when the input contract, `ServeMux` pattern, or route
 conflicts with an existing registration; check those errors during startup. Static file routes are

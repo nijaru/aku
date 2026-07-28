@@ -57,17 +57,27 @@ func WS[In any, Msg any](
 		return err
 	}
 
+	for _, opt := range opts {
+		opt(&meta)
+	}
+	if meta.openapiError != nil {
+		return meta.openapiError
+	}
+	requestMediaTypes, err := normalizeMediaTypes(meta.requestMediaTypes)
+	if err != nil {
+		return err
+	}
+	if meta.openapi != nil && len(meta.openapi.Responses) == 0 {
+		return errors.New("OpenAPI operation must define at least one response")
+	}
+
 	// Compile the extractor and schema once at startup.
-	extractor, schema := bind.Compiler[In]()
+	extractor, schema := bind.CompilerWithJSONMediaTypes[In](requestMediaTypes)
 	bindConfig := app.bindConfigSnapshot()
 	meta.schema = schema
 
 	// Extract custom messages from the input struct (Query, Path, etc.)
 	customMessages := bind.GetCustomMessages(reflect.TypeFor[In]())
-
-	for _, opt := range opts {
-		opt(&meta)
-	}
 
 	// Pool for input structs to minimize allocations.
 	type PooledIn struct {
@@ -96,12 +106,23 @@ func WS[In any, Msg any](
 		// 1. Extract and bind parameters from the handshake request.
 		if err := extractor(r.Context(), r, in, pooled.val, &bindConfig); err != nil {
 			if bindErr, ok := errors.AsType[*bind.BindError](err); ok {
-				if bindErr.Source == "auth" {
+				_, maxBytesErr := errors.AsType[*http.MaxBytesError](bindErr.Err)
+				switch {
+				case bindErr.Source == "body" &&
+					errors.Is(bindErr.Err, bind.ErrUnsupportedMediaType):
+					handleError(app, w, r, problem.Problemf(
+						http.StatusUnsupportedMediaType,
+						"Unsupported Media Type",
+						"request body must use application/json, a +json media type, or a declared JSON media type",
+					))
+				case bindErr.Source == "auth":
 					if bindErr.Challenge != "" {
 						w.Header().Set("WWW-Authenticate", bindErr.Challenge)
 					}
 					handleError(app, w, r, problem.Unauthorized(bindErr.Err.Error()))
-				} else {
+				case maxBytesErr:
+					handleError(app, w, r, bindErr.Err)
+				default:
 					handleError(
 						app,
 						w,
@@ -192,17 +213,19 @@ func WS[In any, Msg any](
 		return err
 	}
 	route := &Route{
-		Method:      "GET", // Handshake is always GET
-		Pattern:     fullPattern,
-		Status:      101, // Switching Protocols
-		Summary:     meta.summary,
-		Description: meta.description,
-		OperationID: meta.operationID,
-		Deprecated:  meta.deprecated,
-		Internal:    meta.internal,
-		Tags:        meta.tags,
-		Security:    meta.security,
-		Schema:      schema,
+		Method:         "GET", // Handshake is always GET
+		Pattern:        fullPattern,
+		Status:         101, // Switching Protocols
+		Summary:        meta.summary,
+		Description:    meta.description,
+		OperationID:    meta.operationID,
+		Deprecated:     meta.deprecated,
+		Internal:       meta.internal,
+		Tags:           meta.tags,
+		Security:       meta.security,
+		Schema:         schema,
+		openapi:        cloneOpenAPIOperation(meta.openapi),
+		openapiPatches: cloneOpenAPIOperationPatches(meta.openapiPatches),
 		operation: &contract.Operation{
 			Method:      http.MethodGet,
 			Pattern:     fullPattern,

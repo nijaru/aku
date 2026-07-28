@@ -16,6 +16,7 @@ import (
 	"github.com/nijaru/aku/auth"
 	"github.com/nijaru/aku/file"
 	"github.com/nijaru/aku/middleware"
+	"github.com/nijaru/aku/openapi"
 )
 
 //go:embed web/*
@@ -109,6 +110,12 @@ func receiveWebhook(_ context.Context, in webhookRequest) (map[string]string, er
 	}, nil
 }
 
+func landingPage(context.Context, struct{}) (aku.HTML, error) {
+	return aku.HTML(
+		"<h1>Aku reference app</h1><p>API-first, standard-library composition.</p>",
+	), nil
+}
+
 func newApp() (*aku.App, error) {
 	webRoot, err := fs.Sub(webFiles, "web")
 	if err != nil {
@@ -153,6 +160,15 @@ func newApp() (*aku.App, error) {
 		receiveWebhook,
 		aku.WithSummary("Receive a provider webhook"),
 		aku.WithTag("Webhooks"),
+		aku.WithJSONRequestMediaTypes("application/vnd.reference.webhook+json"),
+	); err != nil {
+		return nil, err
+	}
+	if err := aku.Get(
+		app,
+		"/",
+		landingPage,
+		aku.WithSummary("Render the reference landing page"),
 	); err != nil {
 		return nil, err
 	}
@@ -164,6 +180,17 @@ func newApp() (*aku.App, error) {
 			_, _ = fmt.Fprintln(w, "aku-reference/1.0")
 		}),
 		aku.WithSummary("Show the running example version"),
+		aku.WithResponseMediaType("text/plain"),
+		aku.WithOpenAPIPatch(openapi.OperationPatch{
+			Responses: map[string]openapi.Response{
+				"200": {
+					Description: "The running Aku version.",
+					Content: map[string]openapi.MediaType{
+						"text/plain": {Schema: openapi.Schema{Type: "string"}},
+					},
+				},
+			},
+		}),
 	); err != nil {
 		return nil, err
 	}

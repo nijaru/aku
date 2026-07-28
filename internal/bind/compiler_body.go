@@ -10,12 +10,19 @@ import (
 	"mime"
 	"net/http"
 	"reflect"
+	"slices"
+	"strings"
 )
 
 var ErrUnsupportedMediaType = errors.New("unsupported request media type")
 
 // compileBody creates an internalExtractor for the Body section of the request struct.
-func compileBody(sectionIdx int, typ reflect.Type, required bool) internalExtractor {
+func compileBody(
+	sectionIdx int,
+	typ reflect.Type,
+	required bool,
+	mediaTypes []string,
+) internalExtractor {
 	return func(ctx context.Context, r *http.Request, v reflect.Value, cfg *Config) error {
 		if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 			if required {
@@ -52,7 +59,7 @@ func compileBody(sectionIdx int, typ reflect.Type, required bool) internalExtrac
 			return nil
 		}
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || !isJSONMediaType(mediaType) {
+		if err != nil || !acceptsJSONMediaType(mediaType, mediaTypes) {
 			return &BindError{
 				Source: "body",
 				Err:    fmt.Errorf("%w: %q", ErrUnsupportedMediaType, r.Header.Get("Content-Type")),
@@ -78,7 +85,7 @@ func compileBody(sectionIdx int, typ reflect.Type, required bool) internalExtrac
 	}
 }
 
-func isJSONMediaType(mediaType string) bool {
-	return mediaType == "application/json" ||
-		(len(mediaType) > len("+json") && mediaType[len(mediaType)-len("+json"):] == "+json")
+func acceptsJSONMediaType(mediaType string, mediaTypes []string) bool {
+	return slices.Contains(mediaTypes, mediaType) ||
+		(strings.HasSuffix(mediaType, "+json") && strings.Contains(mediaType, "/"))
 }

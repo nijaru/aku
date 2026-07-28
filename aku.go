@@ -47,7 +47,8 @@
 // # Features
 //
 //   - Typesafe request extraction from Path, Query, Header, Cookie, Form, JSON Body, and Context
-//   - Automatic OpenAPI 3.0 generation from Go types
+//   - Automatic OpenAPI 3.0 generation from Go types with additive route patches
+//   - Explicit JSON request and response media types without a general codec registry
 //   - Precompiled extraction plans and coercers for lower request-time overhead
 //   - Optional validation via go-playground/validator and Validate hooks
 //   - Middleware suite: logging, recovery, timeout, CORS, compression, rate limiting, security headers
@@ -65,6 +66,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"reflect"
 	"slices"
 	"sync"
 	"syscall"
@@ -251,12 +253,28 @@ func registerMuxHandler(mux *http.ServeMux, pattern string, handler http.Handler
 	return nil
 }
 
+func isNilHandler(handler http.Handler) bool {
+	if handler == nil {
+		return true
+	}
+	value := reflect.ValueOf(handler)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
+}
+
 func (a *App) handleHTTP(
 	method, pattern string,
 	handler http.Handler,
 	parentMiddleware []func(http.Handler) http.Handler,
 	opts ...RouteOption,
 ) (err error) {
+	if isNilHandler(handler) {
+		return errors.New("handler must not be nil")
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("register %s route %q: %v", method, pattern, recovered)
@@ -266,10 +284,29 @@ func (a *App) handleHTTP(
 	for _, opt := range opts {
 		opt(&meta)
 	}
+	if meta.openapiError != nil {
+		return meta.openapiError
+	}
+	if _, err := normalizeMediaTypes(meta.requestMediaTypes); err != nil {
+		return err
+	}
+	responseMediaType, err := normalizeMediaType(meta.responseMediaType)
+	if err != nil {
+		return err
+	}
 	if meta.openapi != nil && len(meta.openapi.Responses) == 0 {
 		return errors.New("OpenAPI operation must define at least one response")
 	}
 
+	if responseMediaType != "" {
+		original := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if w.Header().Get("Content-Type") == "" {
+				w.Header().Set("Content-Type", responseMediaType)
+			}
+			original.ServeHTTP(w, r)
+		})
+	}
 	finalHandler := wrapHandler(handler, meta.middleware)
 	finalHandler = wrapHandler(finalHandler, parentMiddleware)
 
@@ -296,11 +333,13 @@ func (a *App) handleHTTP(
 			Tags:        slices.Clone(meta.tags),
 			Security:    cloneSecurity(meta.security),
 			Response: contract.Response{
-				Kind:   "raw",
-				Status: meta.status,
+				Kind:        "raw",
+				Status:      meta.status,
+				ContentType: responseMediaType,
 			},
 		},
-		openapi: cloneOpenAPIOperation(meta.openapi),
+		openapi:        cloneOpenAPIOperation(meta.openapi),
+		openapiPatches: cloneOpenAPIOperationPatches(meta.openapiPatches),
 		middleware: append(
 			slices.Clone(parentMiddleware),
 			meta.middleware...,

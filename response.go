@@ -41,17 +41,19 @@ type responseField struct {
 }
 
 type responsePlan struct {
-	mode       responseMode
-	status     int
-	outputType reflect.Type
-	fields     []responseField
+	mode        responseMode
+	status      int
+	outputType  reflect.Type
+	contentType string
+	fields      []responseField
 }
 
 func (p responsePlan) descriptor() contract.Response {
 	response := contract.Response{
-		Status:     p.status,
-		OutputType: p.outputType,
-		Kind:       responseKindName(p.mode),
+		Status:      p.status,
+		OutputType:  p.outputType,
+		ContentType: p.contentType,
+		Kind:        responseKindName(p.mode),
 	}
 	baseOutputType := dereferenceType(p.outputType)
 	if p.mode == responseBody &&
@@ -83,6 +85,9 @@ func (p responsePlan) descriptor() contract.Response {
 	}
 	if response.ContentType == "" {
 		response.ContentType = responseContentTypeForMode(p.mode)
+	}
+	if p.contentType != "" {
+		response.ContentType = p.contentType
 	}
 	return response
 }
@@ -152,8 +157,10 @@ func fieldType(outputType reflect.Type, index []int) reflect.Type {
 
 func responseContentTypeForMode(mode responseMode) string {
 	switch mode {
-	case responseReader, responseStream:
+	case responseReader:
 		return "application/octet-stream"
+	case responseStream:
+		return "*/*"
 	case responseSSE:
 		return "text/event-stream"
 	default:
@@ -168,12 +175,12 @@ func responseContentTypeForType(typ reflect.Type) string {
 		return "text/plain"
 	case htmlType:
 		return "text/html"
-	case bytesType, fileResponseType:
+	case bytesType:
 		return "application/octet-stream"
+	case fileResponseType, streamType:
+		return "*/*"
 	case redirectType, noContentType:
 		return ""
-	case streamType:
-		return "application/octet-stream"
 	case sseType:
 		return "text/event-stream"
 	default:
@@ -212,9 +219,13 @@ var (
 	cookieType       = reflect.TypeFor[http.Cookie]()
 )
 
-func compileResponse[Out any](status int) (responsePlan, error) {
+func compileResponse[Out any](status int, contentType string) (responsePlan, error) {
 	typ := reflect.TypeFor[Out]()
-	plan := responsePlan{status: status, outputType: typ}
+	plan := responsePlan{
+		status:      status,
+		outputType:  typ,
+		contentType: contentType,
+	}
 
 	base := dereferenceType(typ)
 	if base == redirectType && status == http.StatusOK {
@@ -312,11 +323,29 @@ func compileResponse[Out any](status int) (responsePlan, error) {
 			plan.mode = responseStruct
 		}
 	}
+	if contentType != "" && contentType != "text/event-stream" {
+		if base == sseType {
+			return responsePlan{}, errors.New(
+				"SSE responses must use text/event-stream",
+			)
+		}
+		for _, field := range plan.fields {
+			if field.kind == responseBodyField &&
+				dereferenceType(fieldType(typ, field.index)) == sseType {
+				return responsePlan{}, errors.New(
+					"SSE responses must use text/event-stream",
+				)
+			}
+		}
+	}
 
 	return plan, nil
 }
 
 func (p responsePlan) write(w http.ResponseWriter, r *http.Request, out any) error {
+	if p.contentType != "" {
+		setDefaultContentType(w, p.contentType)
+	}
 	if p.status == http.StatusNoContent && p.mode != responseBody {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
@@ -328,19 +357,27 @@ func (p responsePlan) write(w http.ResponseWriter, r *http.Request, out any) err
 		if !ok || isNilReader(reader) {
 			return errors.New("reader response is nil")
 		}
-		render.Reader(w, p.status, reader, "application/octet-stream")
+		contentType := p.contentType
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		render.Reader(w, p.status, reader, contentType)
 		return nil
 	case responseStream:
 		s, ok := streamResponse(out)
 		if !ok || s.Reader == nil {
 			return errors.New("stream response is nil")
 		}
-		render.Reader(w, p.status, s.Reader, s.ContentType)
+		contentType := s.ContentType
+		if p.contentType != "" {
+			contentType = p.contentType
+		}
+		render.Reader(w, p.status, s.Reader, contentType)
 		return nil
 	case responseSSE:
 		return writeSSEResponse(w, r, out)
 	case responseBody:
-		return writeBodyValue(w, r, p.status, reflect.ValueOf(out))
+		return writeBodyValue(w, r, p.status, reflect.ValueOf(out), p.contentType)
 	case responseStruct:
 		return p.writeStruct(w, r, out)
 	default:
@@ -376,19 +413,28 @@ func (p responsePlan) writeStruct(w http.ResponseWriter, r *http.Request, out an
 		}
 	}
 	if body.IsValid() {
-		return writeBodyValue(w, r, status, body)
+		return writeBodyValue(w, r, status, body, p.contentType)
 	}
 	w.WriteHeader(status)
 	return nil
 }
 
-func writeBodyValue(w http.ResponseWriter, r *http.Request, status int, value reflect.Value) error {
+func writeBodyValue(
+	w http.ResponseWriter,
+	r *http.Request,
+	status int,
+	value reflect.Value,
+	contentType string,
+) error {
 	if value.IsValid() && value.CanInterface() {
 		if reader, ok := value.Interface().(io.Reader); ok {
 			if isNilReader(reader) {
 				return errors.New("reader response is nil")
 			}
-			render.Reader(w, status, reader, "application/octet-stream")
+			if contentType == "" {
+				contentType = "application/octet-stream"
+			}
+			render.Reader(w, status, reader, contentType)
 			return nil
 		}
 	}
@@ -431,7 +477,7 @@ func writeBodyValue(w http.ResponseWriter, r *http.Request, status int, value re
 		if file.Content == nil {
 			return errors.New("file response content is nil")
 		}
-		if file.ContentType != "" {
+		if file.ContentType != "" && w.Header().Get("Content-Type") == "" {
 			w.Header().Set("Content-Type", file.ContentType)
 		}
 		http.ServeContent(w, r, file.Name, file.ModTime, file.Content)
@@ -448,7 +494,11 @@ func writeBodyValue(w http.ResponseWriter, r *http.Request, status int, value re
 		if !ok || stream.Reader == nil {
 			return errors.New("stream response is nil")
 		}
-		render.Reader(w, status, stream.Reader, stream.ContentType)
+		streamContentType := stream.ContentType
+		if contentType != "" {
+			streamContentType = contentType
+		}
+		render.Reader(w, status, stream.Reader, streamContentType)
 		return nil
 	case sseType:
 		return writeSSEResponse(w, r, value.Interface())

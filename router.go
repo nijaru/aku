@@ -117,23 +117,34 @@ func register[In any, Out any](
 		return err
 	}
 
-	// Compile the extractor and schema once at startup.
-	extractor, schema := bind.Compiler[In]()
-	meta.schema = schema
-
-	// Extract custom messages from the input struct (Query, Path, Body, etc.)
-	customMessages := bind.GetCustomMessages(reflect.TypeFor[In]())
-
 	for _, opt := range opts {
 		opt(&meta)
+	}
+	if meta.openapiError != nil {
+		return meta.openapiError
+	}
+	requestMediaTypes, err := normalizeMediaTypes(meta.requestMediaTypes)
+	if err != nil {
+		return err
+	}
+	responseMediaType, err := normalizeMediaType(meta.responseMediaType)
+	if err != nil {
+		return err
 	}
 	if meta.openapi != nil && len(meta.openapi.Responses) == 0 {
 		return errors.New("OpenAPI operation must define at least one response")
 	}
 
+	// Compile the extractor and schema once at startup.
+	extractor, schema := bind.CompilerWithJSONMediaTypes[In](requestMediaTypes)
+	meta.schema = schema
+
+	// Extract custom messages from the input struct (Query, Path, Body, etc.)
+	customMessages := bind.GetCustomMessages(reflect.TypeFor[In]())
+
 	// Compile the response plan once at startup. Plain outputs remain JSON;
 	// tagged output structs opt into explicit HTTP metadata.
-	responsePlan, err := compileResponse[Out](meta.status)
+	responsePlan, err := compileResponse[Out](meta.status, responseMediaType)
 	if err != nil {
 		return err
 	}
@@ -176,7 +187,7 @@ func register[In any, Out any](
 					handleError(app, w, r, problem.Problemf(
 						http.StatusUnsupportedMediaType,
 						"Unsupported Media Type",
-						"request body must use application/json or a +json media type",
+						"request body must use application/json, a +json media type, or a declared JSON media type",
 					))
 				} else if bindErr.Source == "auth" {
 					if bindErr.Challenge != "" {
@@ -284,7 +295,8 @@ func register[In any, Out any](
 			Request:     schema,
 			Response:    responsePlan.descriptor(),
 		},
-		openapi: cloneOpenAPIOperation(meta.openapi),
+		openapi:        cloneOpenAPIOperation(meta.openapi),
+		openapiPatches: cloneOpenAPIOperationPatches(meta.openapiPatches),
 	}
 	if err := bind.ValidatePathPattern(fullPattern, schema); err != nil {
 		return err

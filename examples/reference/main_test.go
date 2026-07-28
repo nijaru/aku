@@ -15,11 +15,19 @@ func TestReferenceAppSurface(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Run("embedded web page", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/web/", nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Aku reference app") {
-			t.Fatalf("unexpected embedded page response: %d %q", rec.Code, rec.Body.String())
+	t.Run("HTML routes", func(t *testing.T) {
+		for _, path := range []string{"/", "/web/"} {
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if rec.Code != http.StatusOK ||
+				!strings.Contains(rec.Body.String(), "Aku reference app") {
+				t.Fatalf(
+					"unexpected HTML response for %s: %d %q",
+					path,
+					rec.Code,
+					rec.Body.String(),
+				)
+			}
 		}
 	})
 
@@ -30,6 +38,11 @@ func TestReferenceAppSurface(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("expected %s to return 200, got %d: %s", path, rec.Code, rec.Body.String())
 			}
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/version", nil))
+		if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+			t.Fatalf("expected raw handler content type, got %q", got)
 		}
 	})
 

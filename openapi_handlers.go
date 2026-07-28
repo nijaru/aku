@@ -42,14 +42,21 @@ func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 
 	doc := internalopenapi.GenerateOperations(title, version, operations, schemes)
 	for _, route := range routes {
-		if route.openapi == nil || route.Internal || route.operation == nil {
+		if route.Internal || route.operation == nil {
 			continue
 		}
 		if doc.Paths[route.Pattern] == nil {
 			doc.Paths[route.Pattern] = make(openapi.PathItem)
 		}
-		op := cloneOpenAPIOperation(route.openapi)
-		doc.Paths[route.Pattern][strings.ToLower(route.Method)] = op
+		method := strings.ToLower(route.Method)
+		op := doc.Paths[route.Pattern][method]
+		if route.openapi != nil {
+			op = cloneOpenAPIOperation(route.openapi)
+			doc.Paths[route.Pattern][method] = op
+		}
+		for _, patch := range route.openapiPatches {
+			internalopenapi.ApplyOperationPatch(op, patch)
+		}
 	}
 	return doc
 }

@@ -131,18 +131,22 @@ func WithStrictHeader() Option {
 type RouteOption func(*routeMeta)
 
 type routeMeta struct {
-	status      int
-	summary     string
-	description string
-	operationID string
-	deprecated  bool
-	internal    bool
-	tags        []string
-	security    []map[string][]string
-	middleware  []func(http.Handler) http.Handler
-	schema      *bind.Schema
-	openapi     *openapiapi.Operation
-	spa         bool
+	status            int
+	summary           string
+	description       string
+	operationID       string
+	deprecated        bool
+	internal          bool
+	tags              []string
+	security          []map[string][]string
+	middleware        []func(http.Handler) http.Handler
+	schema            *bind.Schema
+	openapi           *openapiapi.Operation
+	openapiPatches    []openapiapi.OperationPatch
+	openapiError      error
+	requestMediaTypes []string
+	responseMediaType string
+	spa               bool
 }
 
 func defaultRouteMeta() routeMeta {
@@ -229,7 +233,42 @@ func WithSecurityName(name string) RouteOption {
 // The operation must define at least one response.
 func WithOpenAPIOperation(operation openapiapi.Operation) RouteOption {
 	return func(m *routeMeta) {
+		if m.openapiError == nil {
+			m.openapiError = validateOpenAPIOperation(&operation)
+		}
 		m.openapi = cloneOpenAPIOperation(&operation)
+	}
+}
+
+// WithOpenAPIPatch adds response, parameter, and tag metadata to the generated
+// OpenAPI operation. Patches are documentation-only and compose in option
+// order. Existing response fields are preserved unless the patch supplies the
+// same content type or header name.
+func WithOpenAPIPatch(patch openapiapi.OperationPatch) RouteOption {
+	return func(m *routeMeta) {
+		if m.openapiError == nil {
+			m.openapiError = validateOpenAPIOperationPatch(patch)
+		}
+		m.openapiPatches = append(m.openapiPatches, cloneOpenAPIOperationPatch(patch))
+	}
+}
+
+// WithJSONRequestMediaTypes adds concrete media types that the typed request
+// Body section decodes as JSON. application/json remains accepted. The values
+// are also emitted in the route's OpenAPI requestBody.
+func WithJSONRequestMediaTypes(mediaTypes ...string) RouteOption {
+	return func(m *routeMeta) {
+		m.requestMediaTypes = append(m.requestMediaTypes, mediaTypes...)
+	}
+}
+
+// WithResponseMediaType sets the concrete media type for a typed response.
+// Aku still owns serialization: JSON values are encoded as JSON, text values
+// as text, and byte/reader values as bytes. The same media type is emitted in
+// OpenAPI. A raw handler uses it as a default only when it has not set one.
+func WithResponseMediaType(mediaType string) RouteOption {
+	return func(m *routeMeta) {
+		m.responseMediaType = mediaType
 	}
 }
 

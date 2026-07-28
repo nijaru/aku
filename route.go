@@ -1,6 +1,9 @@
 package aku
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -11,21 +14,22 @@ import (
 
 // Route represents a registered route and its metadata.
 type Route struct {
-	Method      string
-	Pattern     string
-	Status      int
-	Summary     string
-	Description string
-	OperationID string
-	Deprecated  bool
-	Internal    bool
-	Tags        []string
-	Security    []map[string][]string
-	Schema      *RequestSchema
-	OutputType  reflect.Type
-	middleware  []func(http.Handler) http.Handler
-	operation   *contract.Operation
-	openapi     *openapiapi.Operation
+	Method         string
+	Pattern        string
+	Status         int
+	Summary        string
+	Description    string
+	OperationID    string
+	Deprecated     bool
+	Internal       bool
+	Tags           []string
+	Security       []map[string][]string
+	Schema         *RequestSchema
+	OutputType     reflect.Type
+	middleware     []func(http.Handler) http.Handler
+	operation      *contract.Operation
+	openapi        *openapiapi.Operation
+	openapiPatches []openapiapi.OperationPatch
 }
 
 func (r *Route) GetMethod() string      { return r.Method }
@@ -67,13 +71,43 @@ func cloneRoute(route *Route) *Route {
 	clone.middleware = slices.Clone(route.middleware)
 	clone.operation = cloneOperation(route.operation)
 	clone.openapi = cloneOpenAPIOperation(route.openapi)
+	clone.openapiPatches = cloneOpenAPIOperationPatches(route.openapiPatches)
 	if route.Schema != nil {
 		schema := *route.Schema
 		schema.Parameters = slices.Clone(route.Schema.Parameters)
+		schema.BodyMediaTypes = slices.Clone(route.Schema.BodyMediaTypes)
 		schema.Auth = slices.Clone(route.Schema.Auth)
 		clone.Schema = &schema
 	}
 	return &clone
+}
+
+func cloneOpenAPIOperationPatches(patches []openapiapi.OperationPatch) []openapiapi.OperationPatch {
+	if patches == nil {
+		return nil
+	}
+	clones := make([]openapiapi.OperationPatch, len(patches))
+	for i, patch := range patches {
+		clones[i] = cloneOpenAPIOperationPatch(patch)
+	}
+	return clones
+}
+
+func cloneOpenAPIOperationPatch(patch openapiapi.OperationPatch) openapiapi.OperationPatch {
+	clone := patch
+	clone.Tags = slices.Clone(patch.Tags)
+	clone.Parameters = make([]openapiapi.Parameter, len(patch.Parameters))
+	for i, parameter := range patch.Parameters {
+		clone.Parameters[i] = parameter
+		clone.Parameters[i].Schema = cloneOpenAPISchema(parameter.Schema)
+	}
+	if patch.Responses != nil {
+		clone.Responses = make(map[string]openapiapi.Response, len(patch.Responses))
+		for status, response := range patch.Responses {
+			clone.Responses[status] = cloneOpenAPIResponse(response)
+		}
+	}
+	return clone
 }
 
 func cloneOpenAPIOperation(operation *openapiapi.Operation) *openapiapi.Operation {
@@ -132,23 +166,165 @@ func cloneOpenAPIResponse(response openapiapi.Response) openapiapi.Response {
 	return clone
 }
 
-func cloneOpenAPISchema(schema openapiapi.Schema) openapiapi.Schema {
-	clone := schema
-	clone.Required = slices.Clone(schema.Required)
-	clone.Enum = slices.Clone(schema.Enum)
-	if schema.Properties != nil {
-		clone.Properties = make(map[string]openapiapi.Schema, len(schema.Properties))
-		for name, property := range schema.Properties {
-			clone.Properties[name] = cloneOpenAPISchema(property)
+func validateOpenAPIOperation(operation *openapiapi.Operation) error {
+	if operation == nil {
+		return nil
+	}
+	for i, parameter := range operation.Parameters {
+		if err := validateOpenAPISchema(parameter.Schema); err != nil {
+			return fmt.Errorf("OpenAPI parameter %d: %w", i, err)
+		}
+	}
+	if operation.RequestBody != nil {
+		for mediaType, content := range operation.RequestBody.Content {
+			if err := validateOpenAPISchema(content.Schema); err != nil {
+				return fmt.Errorf("OpenAPI request body %q: %w", mediaType, err)
+			}
+		}
+	}
+	for status, response := range operation.Responses {
+		if err := validateOpenAPIResponse(response); err != nil {
+			return fmt.Errorf("OpenAPI response %q: %w", status, err)
+		}
+	}
+	return nil
+}
+
+func validateOpenAPIOperationPatch(patch openapiapi.OperationPatch) error {
+	for i, parameter := range patch.Parameters {
+		if err := validateOpenAPISchema(parameter.Schema); err != nil {
+			return fmt.Errorf("OpenAPI patch parameter %d: %w", i, err)
+		}
+	}
+	for status, response := range patch.Responses {
+		if err := validateOpenAPIResponse(response); err != nil {
+			return fmt.Errorf("OpenAPI patch response %q: %w", status, err)
+		}
+	}
+	return nil
+}
+
+func validateOpenAPIResponse(response openapiapi.Response) error {
+	for mediaType, content := range response.Content {
+		if err := validateOpenAPISchema(content.Schema); err != nil {
+			return fmt.Errorf("content %q: %w", mediaType, err)
+		}
+	}
+	for name, header := range response.Headers {
+		if err := validateOpenAPISchema(header.Schema); err != nil {
+			return fmt.Errorf("header %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func validateOpenAPISchema(schema openapiapi.Schema) error {
+	return validateOpenAPISchemaActive(schema, make(map[*openapiapi.Schema]bool))
+}
+
+func validateOpenAPISchemaActive(
+	schema openapiapi.Schema,
+	active map[*openapiapi.Schema]bool,
+) error {
+	if schema.Example != nil {
+		if _, err := json.Marshal(schema.Example); err != nil {
+			return fmt.Errorf("example is not JSON-compatible: %w", err)
+		}
+	}
+	for i, value := range schema.Enum {
+		if _, err := json.Marshal(value); err != nil {
+			return fmt.Errorf("enum value %d is not JSON-compatible: %w", i, err)
+		}
+	}
+	for _, property := range schema.Properties {
+		if err := validateOpenAPISchemaActive(property, active); err != nil {
+			return err
 		}
 	}
 	if schema.AdditionalProperties != nil {
-		additional := cloneOpenAPISchema(*schema.AdditionalProperties)
-		clone.AdditionalProperties = &additional
+		if active[schema.AdditionalProperties] {
+			return fmt.Errorf("recursive schema")
+		}
+		active[schema.AdditionalProperties] = true
+		err := validateOpenAPISchemaActive(*schema.AdditionalProperties, active)
+		delete(active, schema.AdditionalProperties)
+		if err != nil {
+			return err
+		}
 	}
 	if schema.Items != nil {
-		items := cloneOpenAPISchema(*schema.Items)
-		clone.Items = &items
+		if active[schema.Items] {
+			return fmt.Errorf("recursive schema")
+		}
+		active[schema.Items] = true
+		err := validateOpenAPISchemaActive(*schema.Items, active)
+		delete(active, schema.Items)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func cloneOpenAPISchema(schema openapiapi.Schema) openapiapi.Schema {
+	return cloneOpenAPISchemaActive(schema, make(map[*openapiapi.Schema]bool))
+}
+
+func cloneOpenAPISchemaActive(
+	schema openapiapi.Schema,
+	active map[*openapiapi.Schema]bool,
+) openapiapi.Schema {
+	clone := schema
+	clone.Required = slices.Clone(schema.Required)
+	if schema.Enum != nil {
+		clone.Enum = make([]any, len(schema.Enum))
+		for i, value := range schema.Enum {
+			clone.Enum[i] = cloneOpenAPIExample(value)
+		}
+	}
+	clone.Example = cloneOpenAPIExample(schema.Example)
+	if schema.Properties != nil {
+		clone.Properties = make(map[string]openapiapi.Schema, len(schema.Properties))
+		for name, property := range schema.Properties {
+			clone.Properties[name] = cloneOpenAPISchemaActive(property, active)
+		}
+	}
+	if schema.AdditionalProperties != nil {
+		if active[schema.AdditionalProperties] {
+			clone.AdditionalProperties = &openapiapi.Schema{}
+		} else {
+			active[schema.AdditionalProperties] = true
+			additional := cloneOpenAPISchemaActive(*schema.AdditionalProperties, active)
+			delete(active, schema.AdditionalProperties)
+			clone.AdditionalProperties = &additional
+		}
+	}
+	if schema.Items != nil {
+		if active[schema.Items] {
+			clone.Items = &openapiapi.Schema{}
+		} else {
+			active[schema.Items] = true
+			items := cloneOpenAPISchemaActive(*schema.Items, active)
+			delete(active, schema.Items)
+			clone.Items = &items
+		}
+	}
+	return clone
+}
+
+func cloneOpenAPIExample(example any) any {
+	if example == nil {
+		return nil
+	}
+	data, err := json.Marshal(example)
+	if err != nil {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var clone any
+	if err := decoder.Decode(&clone); err != nil {
+		return nil
 	}
 	return clone
 }

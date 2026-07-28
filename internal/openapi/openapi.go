@@ -195,14 +195,11 @@ func Generate(
 
 			// Request Body (JSON or Form)
 			if schema.Body != nil {
-				op.RequestBody = &RequestBody{
-					Content: map[string]MediaType{
-						"application/json": {
-							Schema: g.reflectToSchema(schema.Body),
-						},
-					},
-					Required: schema.BodyRequired,
-				}
+				op.RequestBody = g.requestBody(
+					schema.Body,
+					schema.BodyMediaTypes,
+					schema.BodyRequired,
+				)
 			}
 
 			// Collect Form parameters into a multipart/form-data body
@@ -284,6 +281,22 @@ type generator struct {
 	doc *Document
 }
 
+func (g *generator) requestBody(
+	typ reflect.Type,
+	mediaTypes []string,
+	required bool,
+) *RequestBody {
+	if len(mediaTypes) == 0 {
+		mediaTypes = []string{"application/json"}
+	}
+	content := make(map[string]MediaType, len(mediaTypes))
+	schema := g.reflectToSchema(typ)
+	for _, mediaType := range mediaTypes {
+		content[mediaType] = MediaType{Schema: schema}
+	}
+	return &RequestBody{Content: content, Required: required}
+}
+
 // GenerateOperations projects the immutable registration-time operation
 // descriptors into OpenAPI. Runtime route inference is kept in Generate for
 // compatibility with callers that provide their own Route values; App uses
@@ -357,9 +370,7 @@ func (g *generator) addOperation(operation *contract.Operation) {
 		}
 
 		if schema.Body != nil {
-			op.RequestBody = &RequestBody{Content: map[string]MediaType{
-				"application/json": {Schema: g.reflectToSchema(schema.Body)},
-			}, Required: schema.BodyRequired}
+			op.RequestBody = g.requestBody(schema.Body, schema.BodyMediaTypes, schema.BodyRequired)
 		}
 		formProps := make(map[string]Schema)
 		var formRequired []string
@@ -418,7 +429,12 @@ func (g *generator) addOperation(operation *contract.Operation) {
 	hasBody := responseContract.BodyType != nil || responseContract.Kind == "reader" ||
 		responseContract.Kind == "stream" ||
 		responseContract.Kind == "sse"
-	if status != http.StatusNoContent && hasBody && responseContract.Kind != "raw" &&
+	if status != http.StatusNoContent && responseContract.Kind == "raw" &&
+		responseContract.ContentType != "" {
+		response.Content = map[string]MediaType{
+			responseContract.ContentType: {Schema: Schema{}},
+		}
+	} else if status != http.StatusNoContent && hasBody &&
 		responseContract.Kind != "redirect" &&
 		responseContract.Kind != "no-content" &&
 		responseContract.Kind != "upgrade" {

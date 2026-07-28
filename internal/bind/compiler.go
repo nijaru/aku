@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,10 +31,11 @@ type internalExtractor func(context.Context, *http.Request, reflect.Value, *Conf
 
 // Schema describes the structure of an input type for documentation purposes.
 type Schema struct {
-	Parameters   []Parameter
-	Body         reflect.Type
-	BodyRequired bool
-	Auth         []AuthScheme
+	Parameters     []Parameter
+	Body           reflect.Type
+	BodyRequired   bool
+	BodyMediaTypes []string
+	Auth           []AuthScheme
 }
 
 // AuthScheme describes an authentication scheme for OpenAPI documentation
@@ -266,10 +268,28 @@ func fieldRequired(field reflect.StructField) bool {
 
 // Compiler inspects a generic input type once at startup and builds
 // a static Extractor and Schema that avoids repeated per-request type inspection.
+// JSON bodies accept application/json by default.
 func Compiler[T any]() (Extractor[T], *Schema) {
+	return compiler[T](nil)
+}
+
+// CompilerWithJSONMediaTypes compiles an input type whose Body section is
+// decoded as JSON for the additional, exact media types supplied by the
+// caller. application/json remains accepted as the default.
+func CompilerWithJSONMediaTypes[T any](mediaTypes []string) (Extractor[T], *Schema) {
+	return compiler[T](mediaTypes)
+}
+
+func compiler[T any](mediaTypes []string) (Extractor[T], *Schema) {
 	var t T
 	typ := reflect.TypeOf(t)
 	schema := &Schema{}
+	bodyMediaTypes := []string{"application/json"}
+	for _, mediaType := range mediaTypes {
+		if !slices.Contains(bodyMediaTypes, mediaType) {
+			bodyMediaTypes = append(bodyMediaTypes, mediaType)
+		}
+	}
 
 	// If the input is not a struct, or is empty, we don't need to extract anything.
 	if typ == nil || typ.Kind() != reflect.Struct {
@@ -310,10 +330,11 @@ func Compiler[T any]() (Extractor[T], *Schema) {
 		case "Body":
 			steps = append(
 				steps,
-				internalExtractor(compileBody(i, field.Type, fieldRequired(field))),
+				internalExtractor(compileBody(i, field.Type, fieldRequired(field), bodyMediaTypes)),
 			)
 			schema.Body = field.Type
 			schema.BodyRequired = fieldRequired(field)
+			schema.BodyMediaTypes = slices.Clone(bodyMediaTypes)
 		case "Ctx":
 			ex, params := compileCtx(i, field.Type)
 			steps = append(steps, internalExtractor(ex))
