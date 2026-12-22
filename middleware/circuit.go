@@ -322,6 +322,10 @@ func (w *statusCapture) WriteHeader(code int) {
 	if w.wroteHeader {
 		return
 	}
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	w.wroteHeader = true
 	w.code = code
 	w.ResponseWriter.WriteHeader(code)
@@ -350,9 +354,12 @@ func (w *statusCapture) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, http.ErrNotSupported
 	}
-	w.wroteHeader = true
-	w.code = http.StatusSwitchingProtocols
-	return h.Hijack()
+	conn, rw, err := h.Hijack()
+	if err == nil {
+		w.wroteHeader = true
+		w.code = http.StatusSwitchingProtocols
+	}
+	return conn, rw, err
 }
 
 func (w *statusCapture) Unwrap() http.ResponseWriter {

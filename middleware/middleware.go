@@ -82,18 +82,24 @@ func Logger(next http.Handler) http.Handler {
 // Recover returns a middleware that recovers from panics and logs them.
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capture := &statusCapture{ResponseWriter: w}
 		defer func() {
 			if err := recover(); err != nil {
+				if err == http.ErrAbortHandler {
+					panic(err)
+				}
 				args := []any{slog.Any("error", err)}
 				if id := GetRequestID(r.Context()); id != "" {
 					args = append(args, slog.String("request_id", id))
 				}
 				slog.Error("panic recovered", args...)
-				render.Problem(w, http.StatusInternalServerError,
-					problem.InternalServerError("panic recovered"))
+				if capture.wroteHeader {
+					panic(http.ErrAbortHandler)
+				}
+				render.Problem(w, http.StatusInternalServerError, problem.InternalServerError("panic recovered"))
 			}
 		}()
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(capture, r)
 	})
 }
 

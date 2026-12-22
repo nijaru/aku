@@ -67,7 +67,6 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
-	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -179,7 +178,16 @@ func (a *App) Handle(method, pattern string, handler http.Handler, route *Route)
 		return err
 	}
 	if route != nil {
-		a.routes = append(a.routes, route)
+		snapshot := cloneRoute(route)
+		if snapshot.Schema != nil {
+			for _, auth := range snapshot.Schema.Auth {
+				a.securitySchemes[auth.Name] = SecurityScheme{
+					Type: auth.Type, Description: auth.Description, Scheme: auth.Scheme,
+					BearerFormat: auth.BearerFmt, In: auth.In, Name: auth.ParamName,
+				}
+			}
+		}
+		a.routes = append(a.routes, snapshot)
 		a.openapiVersion++
 	}
 	return nil
@@ -310,53 +318,10 @@ func (a *App) handleHTTP(
 	finalHandler := wrapHandler(handler, meta.middleware)
 	finalHandler = wrapHandler(finalHandler, parentMiddleware)
 
-	route := &Route{
-		Method:      method,
-		Pattern:     pattern,
-		Status:      meta.status,
-		Summary:     meta.summary,
-		Description: meta.description,
-		Tags:        meta.tags,
-		Internal:    meta.internal,
-		Deprecated:  meta.deprecated,
-		OperationID: meta.operationID,
-		Security:    meta.security,
-		operation: &contract.Operation{
-			Method:      method,
-			Pattern:     pattern,
-			Status:      meta.status,
-			Summary:     meta.summary,
-			Description: meta.description,
-			OperationID: meta.operationID,
-			Deprecated:  meta.deprecated,
-			Internal:    meta.internal,
-			Tags:        slices.Clone(meta.tags),
-			Security:    cloneSecurity(meta.security),
-			Response: contract.Response{
-				Kind:        "raw",
-				Status:      meta.status,
-				ContentType: responseMediaType,
-			},
-		},
-		openapi:        cloneOpenAPIOperation(meta.openapi),
-		openapiPatches: cloneOpenAPIOperationPatches(meta.openapiPatches),
-		middleware: append(
-			slices.Clone(parentMiddleware),
-			meta.middleware...,
-		),
-	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := a.registerHandlersLocked(handlerRegistration{
-		pattern: method + " " + pattern,
-		handler: finalHandler,
-	}); err != nil {
-		return err
-	}
-	a.routes = append(a.routes, route)
-	a.openapiVersion++
-	return nil
+	route := meta.route(method, pattern, nil, contract.Response{
+		Kind: "raw", Status: meta.status, ContentType: responseMediaType,
+	})
+	return a.Handle(method, pattern, finalHandler, route)
 }
 
 // HandleHTTP registers a standard http.Handler on the application's multiplexer.
@@ -479,6 +444,10 @@ func (i *errorInterceptor) WriteHeader(status int) {
 	if i.statusSet || i.written || i.hijacked {
 		return
 	}
+	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
+		i.ResponseWriter.WriteHeader(status)
+		return
+	}
 	i.status = status
 	i.statusSet = true
 	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
@@ -524,8 +493,9 @@ func (i *errorInterceptor) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, http.ErrNotSupported
 	}
-	i.hijacked = true
-	return h.Hijack()
+	conn, rw, err := h.Hijack()
+	i.hijacked = err == nil
+	return conn, rw, err
 }
 
 func (i *errorInterceptor) Unwrap() http.ResponseWriter {
@@ -533,7 +503,7 @@ func (i *errorInterceptor) Unwrap() http.ResponseWriter {
 }
 
 func (i *errorInterceptor) responseCommitted() bool {
-	return i.written || i.hijacked
+	return i.statusSet || i.written || i.hijacked
 }
 
 func (i *errorInterceptor) Flush() {
@@ -554,49 +524,77 @@ func (i *errorInterceptor) Flush() {
 
 // Run starts the HTTP server on the given address with graceful shutdown support.
 // It listens for SIGINT and SIGTERM signals and waits for active requests to finish
-// up to the configured ShutdownTimeout.
+// up to the configured ShutdownTimeout. It is a convenience wrapper around
+// Serve with a signal-derived context.
 func (a *App) Run(addr string) error {
 	a.freeze()
-	srv := a.server(addr)
-
-	idleConnsClosed := make(chan struct{})
-	serverError := make(chan error, 1)
-
-	go func() {
-		sigint := make(chan os.Signal, 1)
-		signal.Notify(sigint, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(sigint)
-
-		select {
-		case <-sigint:
-			slog.Info("Shutting down server...")
-		case <-serverError:
-			// Server failed to start or stopped unexpectedly, skip shutdown gracefully
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), a.ShutdownTimeout)
-		defer cancel()
-
-		if err := srv.Shutdown(ctx); err != nil {
-			slog.Error("HTTP server Shutdown", slog.Any("error", err))
-		}
-		close(idleConnsClosed)
-	}()
-
-	slog.Info("Serving on " + addr)
-	err := srv.ListenAndServe()
-	if err != nil && err != http.ErrServerClosed {
-		serverError <- err
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(
+		context.Background(), os.Interrupt, syscall.SIGTERM,
+	)
+	defer stop()
+	return a.serve(ctx, listener)
+}
 
-	// Only wait for shutdown if the server closed intentionally
-	if err == http.ErrServerClosed {
-		<-idleConnsClosed
-		slog.Info("Server stopped")
+// Serve serves the application on listener until ctx is cancelled.
+// It freezes registration, as Run does, and uses the same server timeouts.
+//
+// Cancellation drains active requests for up to ShutdownTimeout. Serve closes
+// remaining HTTP connections on timeout and returns the shutdown error.
+// A nonpositive timeout closes connections immediately. Hijacked connections
+// and handlers that ignore cancellation remain the application's responsibility.
+func (a *App) Serve(ctx context.Context, listener net.Listener) error {
+	if ctx == nil {
+		return errors.New("aku: Serve requires a non-nil context")
+	}
+	if listener == nil {
+		return errors.New("aku: Serve requires a non-nil listener")
+	}
+	a.freeze()
+	return a.serve(ctx, listener)
+}
+
+func (a *App) serve(ctx context.Context, listener net.Listener) error {
+	srv := a.server("")
+
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- srv.Serve(listener)
+	}()
+
+	slog.Info("Serving on " + listener.Addr().String())
+	select {
+	case err := <-serveErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
 	}
 
+	slog.Info("Shutting down server...")
+	if a.ShutdownTimeout <= 0 {
+		_ = srv.Close()
+		<-serveErr
+		return nil
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(
+		context.Background(), a.ShutdownTimeout,
+	)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		_ = srv.Close()
+		<-serveErr
+		return err
+	}
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	slog.Info("Server stopped")
 	return nil
 }
 

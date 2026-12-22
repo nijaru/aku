@@ -4,16 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"reflect"
-	"slices"
-	"sync"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/go-playground/validator/v10"
 	"github.com/nijaru/aku/internal/bind"
 	"github.com/nijaru/aku/internal/contract"
-	"github.com/nijaru/aku/problem"
 )
 
 // WebsocketHandler is a typesafe websocket handler.
@@ -71,98 +66,12 @@ func WS[In any, Msg any](
 		return errors.New("OpenAPI operation must define at least one response")
 	}
 
-	// Compile the extractor and schema once at startup.
-	extractor, schema := bind.CompilerWithJSONMediaTypes[In](requestMediaTypes)
-	bindConfig := app.bindConfigSnapshot()
-	meta.schema = schema
-
-	// Extract custom messages from the input struct (Query, Path, etc.)
-	customMessages := bind.GetCustomMessages(reflect.TypeFor[In]())
-
-	// Pool for input structs to minimize allocations.
-	type PooledIn struct {
-		ptr *In
-		val reflect.Value
-	}
-	pool := sync.Pool{
-		New: func() any {
-			ptr := new(In)
-			return &PooledIn{
-				ptr: ptr,
-				val: reflect.ValueOf(ptr).Elem(),
-			}
-		},
-	}
+	plan := newRequestPlan[In](app, requestMediaTypes)
 
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pooled := pool.Get().(*PooledIn)
-		in := pooled.ptr
-		defer func() {
-			var zero In
-			*in = zero
-			pool.Put(pooled)
-		}()
-
-		// 1. Extract and bind parameters from the handshake request.
-		if err := extractor(r.Context(), r, in, pooled.val, &bindConfig); err != nil {
-			if bindErr, ok := errors.AsType[*bind.BindError](err); ok {
-				_, maxBytesErr := errors.AsType[*http.MaxBytesError](bindErr.Err)
-				switch {
-				case bindErr.Source == "body" &&
-					errors.Is(bindErr.Err, bind.ErrUnsupportedMediaType):
-					handleError(app, w, r, problem.Problemf(
-						http.StatusUnsupportedMediaType,
-						"Unsupported Media Type",
-						"request body must use application/json, a +json media type, or a declared JSON media type",
-					))
-				case bindErr.Source == "auth":
-					if bindErr.Challenge != "" {
-						w.Header().Set("WWW-Authenticate", bindErr.Challenge)
-					}
-					handleError(app, w, r, problem.Unauthorized(bindErr.Err.Error()))
-				case maxBytesErr:
-					handleError(app, w, r, bindErr.Err)
-				default:
-					handleError(
-						app,
-						w,
-						r,
-						problem.ValidationProblem(
-							"Handshake extraction failed",
-							[]problem.InvalidParam{
-								{
-									Name:   bindErr.Field,
-									In:     bindErr.Source,
-									Reason: bindErr.Err.Error(),
-								},
-							},
-						),
-					)
-				}
-			} else {
-				handleError(app, w, r, err)
-			}
+		in, ok := plan.bindAndValidate(app, w, r, websocketHandshakeLabels)
+		if !ok {
 			return
-		}
-
-		// 2. Run validator if present.
-		if app.validator != nil {
-			if err := app.validator.Struct(in); err != nil {
-				if vErr, ok := errors.AsType[validator.ValidationErrors](err); ok {
-					handleError(
-						app,
-						w,
-						r,
-						problem.ValidationProblem(
-							"Handshake validation failed",
-							problem.FromValidationErrors(vErr, customMessages),
-						),
-					)
-				} else {
-					handleError(app, w, r, problem.BadRequest(err.Error()))
-				}
-				return
-			}
 		}
 
 		// 3. Upgrade the connection.
@@ -180,81 +89,23 @@ func WS[In any, Msg any](
 		ws := &Websocket[Msg]{conn: c}
 
 		// 4. Call the user handler.
-		if err := handler(r.Context(), *in, ws); err != nil {
+		if err := handler(r.Context(), in, ws); err != nil {
 			if expectedWebsocketClose(err) {
 				closeCode = websocket.CloseStatus(err)
 				closeReason = ""
 				return
 			}
-			app.mu.RLock()
-			observers := slices.Clone(app.errorObservers)
-			app.mu.RUnlock()
-			for _, observer := range observers {
-				observer(r.Context(), err)
-			}
+			app.observeError(r.Context(), err)
 			return
 		}
 		closeCode = websocket.StatusNormalClosure
 		closeReason = ""
 	})
 
-	// Apply middleware (outermost first).
-	var finalHandler http.Handler = h
-	for i := len(meta.middleware) - 1; i >= 0; i-- {
-		finalHandler = meta.middleware[i](finalHandler)
-	}
-	groupMW := r.Middleware()
-	for i := len(groupMW) - 1; i >= 0; i-- {
-		finalHandler = groupMW[i](finalHandler)
-	}
-
-	fullPattern := r.Prefix() + pattern
-	if err := bind.ValidatePathPattern(fullPattern, schema); err != nil {
-		return err
-	}
-	route := &Route{
-		Method:         "GET", // Handshake is always GET
-		Pattern:        fullPattern,
-		Status:         101, // Switching Protocols
-		Summary:        meta.summary,
-		Description:    meta.description,
-		OperationID:    meta.operationID,
-		Deprecated:     meta.deprecated,
-		Internal:       meta.internal,
-		Tags:           meta.tags,
-		Security:       meta.security,
-		Schema:         schema,
-		openapi:        cloneOpenAPIOperation(meta.openapi),
-		openapiPatches: cloneOpenAPIOperationPatches(meta.openapiPatches),
-		operation: &contract.Operation{
-			Method:      http.MethodGet,
-			Pattern:     fullPattern,
-			Status:      http.StatusSwitchingProtocols,
-			Summary:     meta.summary,
-			Description: meta.description,
-			OperationID: meta.operationID,
-			Deprecated:  meta.deprecated,
-			Internal:    meta.internal,
-			Tags:        slices.Clone(meta.tags),
-			Security:    cloneSecurity(meta.security),
-			Request:     schema,
-			Response: contract.Response{
-				Kind:   "upgrade",
-				Status: http.StatusSwitchingProtocols,
-			},
-		},
-		middleware: append(
-			slices.Clone(groupMW),
-			meta.middleware...,
-		),
-	}
-
-	if err := registerRoute(r, "GET", pattern, finalHandler, route); err != nil {
-		return err
-	}
-
-	registerAuthSecurity(app, route, schema.Auth)
-	return nil
+	route := meta.route(http.MethodGet, r.Prefix()+pattern, plan.schema, contract.Response{
+		Kind: "upgrade", Status: http.StatusSwitchingProtocols,
+	})
+	return registerEndpoint(r, pattern, h, meta, route)
 }
 
 func expectedWebsocketClose(err error) bool {

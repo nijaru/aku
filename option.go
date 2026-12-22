@@ -140,7 +140,6 @@ type routeMeta struct {
 	tags              []string
 	security          []map[string][]string
 	middleware        []func(http.Handler) http.Handler
-	schema            *bind.Schema
 	openapi           *openapiapi.Operation
 	openapiPatches    []openapiapi.OperationPatch
 	openapiError      error

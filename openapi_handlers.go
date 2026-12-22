@@ -21,8 +21,8 @@ func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 	for _, route := range a.routes {
 		clone := cloneRoute(route)
 		routes = append(routes, clone)
-		if route.operation != nil {
-			operations = append(operations, clone.operation)
+		if route.response.Kind != "" {
+			operations = append(operations, clone.operation())
 		}
 	}
 
@@ -42,7 +42,7 @@ func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 
 	doc := internalopenapi.GenerateOperations(title, version, operations, schemes)
 	for _, route := range routes {
-		if route.Internal || route.operation == nil {
+		if route.Internal || route.response.Kind == "" {
 			continue
 		}
 		if doc.Paths[route.Pattern] == nil {

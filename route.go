@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"reflect"
 	"slices"
 
@@ -26,8 +25,7 @@ type Route struct {
 	Security       []map[string][]string
 	Schema         *RequestSchema
 	OutputType     reflect.Type
-	middleware     []func(http.Handler) http.Handler
-	operation      *contract.Operation
+	response       contract.Response
 	openapi        *openapiapi.Operation
 	openapiPatches []openapiapi.OperationPatch
 }
@@ -68,8 +66,7 @@ func cloneRoute(route *Route) *Route {
 	clone := *route
 	clone.Tags = slices.Clone(route.Tags)
 	clone.Security = cloneSecurity(route.Security)
-	clone.middleware = slices.Clone(route.middleware)
-	clone.operation = cloneOperation(route.operation)
+	clone.response.Fields = slices.Clone(route.response.Fields)
 	clone.openapi = cloneOpenAPIOperation(route.openapi)
 	clone.openapiPatches = cloneOpenAPIOperationPatches(route.openapiPatches)
 	if route.Schema != nil {
@@ -329,19 +326,35 @@ func cloneOpenAPIExample(example any) any {
 	return clone
 }
 
-func cloneOperation(operation *contract.Operation) *contract.Operation {
-	if operation == nil {
-		return nil
+func (m routeMeta) route(method, pattern string, schema *RequestSchema, response contract.Response) *Route {
+	security := m.security
+	if len(security) == 0 && schema != nil {
+		required := make(map[string][]string)
+		for _, auth := range schema.Auth {
+			if auth.Required {
+				required[auth.Name] = []string{}
+			}
+		}
+		// A single requirement object means all credentials are required.
+		if len(required) > 0 {
+			security = []map[string][]string{required}
+		}
 	}
-	clone := *operation
-	clone.Tags = slices.Clone(operation.Tags)
-	clone.Security = cloneSecurity(operation.Security)
-	if operation.Request != nil {
-		request := *operation.Request
-		request.Parameters = slices.Clone(operation.Request.Parameters)
-		request.Auth = slices.Clone(operation.Request.Auth)
-		clone.Request = &request
+	return &Route{
+		Method: method, Pattern: pattern, Status: response.Status,
+		Summary: m.summary, Description: m.description, OperationID: m.operationID,
+		Deprecated: m.deprecated, Internal: m.internal, Tags: m.tags, Security: security,
+		Schema: schema, OutputType: response.OutputType, response: response,
+		openapi: m.openapi, openapiPatches: m.openapiPatches,
 	}
-	clone.Response.Fields = slices.Clone(operation.Response.Fields)
-	return &clone
+}
+
+// operation projects a detached route snapshot into the OpenAPI generator.
+func (r *Route) operation() *contract.Operation {
+	return &contract.Operation{
+		Method: r.Method, Pattern: r.Pattern, Status: r.Status,
+		Summary: r.Summary, Description: r.Description, OperationID: r.OperationID,
+		Deprecated: r.Deprecated, Internal: r.Internal, Tags: r.Tags, Security: r.Security,
+		Request: r.Schema, Response: r.response,
+	}
 }

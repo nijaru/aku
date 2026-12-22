@@ -2,7 +2,6 @@ package aku
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -189,12 +188,28 @@ func responseContentTypeForType(typ reflect.Type) string {
 }
 
 func handleResponseWriteError(app *App, w http.ResponseWriter, r *http.Request, err error) {
-	if committer, ok := w.(interface{ responseCommitted() bool }); ok &&
-		committer.responseCommitted() {
+	if responseCommitted(w) {
 		app.observeError(r.Context(), err)
 		return
 	}
 	handleError(app, w, r, err)
+}
+
+// responseCommitted reports whether w, or any writer reached through
+// Unwrap() http.ResponseWriter, has committed the response.
+func responseCommitted(w http.ResponseWriter) bool {
+	for w != nil {
+		if committer, ok := w.(interface{ responseCommitted() bool }); ok &&
+			committer.responseCommitted() {
+			return true
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return false
+		}
+		w = unwrapper.Unwrap()
+	}
+	return false
 }
 
 func (a *App) observeError(ctx context.Context, err error) {
@@ -361,19 +376,17 @@ func (p responsePlan) write(w http.ResponseWriter, r *http.Request, out any) err
 		if contentType == "" {
 			contentType = "application/octet-stream"
 		}
-		render.Reader(w, p.status, reader, contentType)
-		return nil
+		return render.Reader(w, p.status, reader, contentType)
 	case responseStream:
 		s, ok := streamResponse(out)
-		if !ok || s.Reader == nil {
+		if !ok || isNilReader(s.Reader) {
 			return errors.New("stream response is nil")
 		}
 		contentType := s.ContentType
 		if p.contentType != "" {
 			contentType = p.contentType
 		}
-		render.Reader(w, p.status, s.Reader, contentType)
-		return nil
+		return render.Reader(w, p.status, s.Reader, contentType)
 	case responseSSE:
 		return writeSSEResponse(w, r, out)
 	case responseBody:
@@ -434,8 +447,7 @@ func writeBodyValue(
 			if contentType == "" {
 				contentType = "application/octet-stream"
 			}
-			render.Reader(w, status, reader, contentType)
-			return nil
+			return render.Reader(w, status, reader, contentType)
 		}
 	}
 
@@ -465,7 +477,10 @@ func writeBodyValue(
 	case redirectType:
 		redirect := value.Interface().(Redirect)
 		if redirect.Status == 0 {
-			redirect.Status = http.StatusFound
+			redirect.Status = status
+			if status == http.StatusOK {
+				redirect.Status = http.StatusFound
+			}
 		}
 		if redirect.Status < 300 || redirect.Status >= 400 {
 			return fmt.Errorf("redirect status must be 3xx, got %d", redirect.Status)
@@ -485,21 +500,23 @@ func writeBodyValue(
 	case noContentType:
 		noContent := value.Interface().(NoContent)
 		if noContent.Status == 0 {
-			noContent.Status = http.StatusNoContent
+			noContent.Status = status
+			if status == http.StatusOK {
+				noContent.Status = http.StatusNoContent
+			}
 		}
 		w.WriteHeader(noContent.Status)
 		return nil
 	case streamType:
 		stream, ok := streamResponse(value.Interface())
-		if !ok || stream.Reader == nil {
+		if !ok || isNilReader(stream.Reader) {
 			return errors.New("stream response is nil")
 		}
 		streamContentType := stream.ContentType
 		if contentType != "" {
 			streamContentType = contentType
 		}
-		render.Reader(w, status, stream.Reader, streamContentType)
-		return nil
+		return render.Reader(w, status, stream.Reader, streamContentType)
 	case sseType:
 		return writeSSEResponse(w, r, value.Interface())
 	}
@@ -508,9 +525,7 @@ func writeBodyValue(
 }
 
 func writeJSONResponse(w http.ResponseWriter, status int, value any) error {
-	setDefaultContentType(w, "application/json")
-	w.WriteHeader(status)
-	return json.NewEncoder(w).Encode(value)
+	return render.JSON(w, status, value)
 }
 
 func writeSSEResponse(w http.ResponseWriter, r *http.Request, out any) error {
@@ -518,27 +533,9 @@ func writeSSEResponse(w http.ResponseWriter, r *http.Request, out any) error {
 	if !ok || sse.Events == nil {
 		return errors.New("sse response is nil")
 	}
-	events := make(chan render.SSEEvent)
-	go func() {
-		defer close(events)
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case event, ok := <-sse.Events:
-				if !ok {
-					return
-				}
-				select {
-				case <-r.Context().Done():
-					return
-				case events <- render.SSEEvent{ID: event.ID, Event: event.Event, Data: event.Data}:
-				}
-			}
-		}
-	}()
-	render.SSE(w, r, events)
-	return nil
+	// Event is an alias for render.SSEEvent, so the channel passes
+	// through directly without a forwarding goroutine.
+	return render.SSE(w, r, sse.Events)
 }
 
 func writeResponseHeader(header http.Header, name string, value reflect.Value) {

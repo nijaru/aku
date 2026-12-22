@@ -7,13 +7,11 @@ import (
 	"io"
 	"net/http"
 	"reflect"
-	"slices"
 	"strconv"
 	"sync"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/nijaru/aku/internal/bind"
-	"github.com/nijaru/aku/internal/contract"
 	"github.com/nijaru/aku/internal/render"
 	"github.com/nijaru/aku/problem"
 )
@@ -31,6 +29,143 @@ type Router interface {
 	Middleware() []func(http.Handler) http.Handler
 	Static(prefix, root string, opts ...RouteOption) error
 	StaticFS(prefix string, fs http.FileSystem, opts ...RouteOption) error
+}
+
+// requestPlan compiles input extraction once at registration and owns the
+// pooled input, bind-config snapshot, and custom validation messages for a
+// route. bindAndValidate runs extraction and struct validation before the
+// caller invokes its handler; route construction and auth registration stay
+// with the caller.
+type requestPlan[In any] struct {
+	extractor      bind.Extractor[In]
+	schema         *bind.Schema
+	bindConfig     bind.Config
+	customMessages map[string]string
+	pool           sync.Pool
+}
+
+type pooledRequest[In any] struct {
+	ptr *In
+	val reflect.Value
+}
+
+// requestFailureLabels titles the validation problem for extraction and
+// validator failures. HTTP and websocket handshakes word them differently.
+type requestFailureLabels struct {
+	extraction string
+	validation string
+}
+
+var (
+	httpRequestLabels = requestFailureLabels{
+		extraction: "Request extraction or validation failed",
+		validation: "Input validation failed",
+	}
+	websocketHandshakeLabels = requestFailureLabels{
+		extraction: "Handshake extraction failed",
+		validation: "Handshake validation failed",
+	}
+)
+
+func newRequestPlan[In any](app *App, mediaTypes []string) *requestPlan[In] {
+	extractor, schema := bind.CompilerWithJSONMediaTypes[In](mediaTypes)
+	plan := &requestPlan[In]{
+		extractor:      extractor,
+		schema:         schema,
+		bindConfig:     app.bindConfigSnapshot(),
+		customMessages: bind.GetCustomMessages(reflect.TypeFor[In]()),
+	}
+	plan.pool.New = func() any {
+		ptr := new(In)
+		return &pooledRequest[In]{
+			ptr: ptr,
+			val: reflect.ValueOf(ptr).Elem(),
+		}
+	}
+	return plan
+}
+
+func (p *requestPlan[In]) acquire() *pooledRequest[In] {
+	return p.pool.Get().(*pooledRequest[In])
+}
+
+func (p *requestPlan[In]) release(pooled *pooledRequest[In]) {
+	var zero In
+	*pooled.ptr = zero
+	p.pool.Put(pooled)
+}
+
+// bindAndValidate extracts and validates the request. On failure it writes
+// the mapped error response. The handler receives its own input value.
+func (p *requestPlan[In]) bindAndValidate(
+	app *App,
+	w http.ResponseWriter,
+	r *http.Request,
+	labels requestFailureLabels,
+) (in In, ok bool) {
+	pooled := p.acquire()
+	defer p.release(pooled)
+	if err := p.extractor(r.Context(), r, pooled.ptr, pooled.val, &p.bindConfig); err != nil {
+		writeBindError(app, w, r, err, labels.extraction)
+		return in, false
+	}
+	if app.validator != nil {
+		if err := app.validator.Struct(pooled.ptr); err != nil {
+			if vErr, ok := errors.AsType[validator.ValidationErrors](err); ok {
+				handleError(
+					app, w, r,
+					problem.ValidationProblem(
+						labels.validation,
+						problem.FromValidationErrors(vErr, p.customMessages),
+					),
+				)
+			} else {
+				handleError(app, w, r, problem.BadRequest(err.Error()))
+			}
+			return in, false
+		}
+	}
+	return *pooled.ptr, true
+}
+
+// writeBindError maps extraction errors to the shared error responses.
+func writeBindError(app *App, w http.ResponseWriter, r *http.Request, err error, extractionTitle string) {
+	if bindErr, ok := errors.AsType[*bind.BindError](err); ok {
+		_, isMaxBytes := errors.AsType[*http.MaxBytesError](bindErr.Err)
+		switch {
+		case bindErr.Source == "body" && errors.Is(bindErr.Err, bind.ErrUnsupportedMediaType):
+			handleError(app, w, r, problem.Problemf(
+				http.StatusUnsupportedMediaType,
+				"Unsupported Media Type",
+				"request body must use application/json, a +json media type, or a declared JSON media type",
+			))
+		case bindErr.Source == "auth":
+			if bindErr.Challenge != "" {
+				w.Header().Set("WWW-Authenticate", bindErr.Challenge)
+			}
+			handleError(app, w, r, problem.Unauthorized(bindErr.Err.Error()))
+		case isMaxBytes:
+			handleError(app, w, r, bindErr.Err)
+		default:
+			handleError(
+				app, w, r,
+				problem.ValidationProblem(
+					extractionTitle,
+					[]problem.InvalidParam{{
+						Name:   bindErr.Field,
+						In:     bindErr.Source,
+						Reason: bindErr.Err.Error(),
+					}},
+				),
+			)
+		}
+		return
+	}
+	if prob, ok := errors.AsType[*problem.Details](err); ok {
+		handleError(app, w, r, prob)
+		return
+	}
+	handleError(app, w, r, problem.BadRequest(err.Error()))
 }
 
 func wrapHandler(handler http.Handler, middleware []func(http.Handler) http.Handler) http.Handler {
@@ -135,12 +270,7 @@ func register[In any, Out any](
 		return errors.New("OpenAPI operation must define at least one response")
 	}
 
-	// Compile the extractor and schema once at startup.
-	extractor, schema := bind.CompilerWithJSONMediaTypes[In](requestMediaTypes)
-	meta.schema = schema
-
-	// Extract custom messages from the input struct (Query, Path, Body, etc.)
-	customMessages := bind.GetCustomMessages(reflect.TypeFor[In]())
+	plan := newRequestPlan[In](app, requestMediaTypes)
 
 	// Compile the response plan once at startup. Plain outputs remain JSON;
 	// tagged output structs opt into explicit HTTP metadata.
@@ -148,167 +278,34 @@ func register[In any, Out any](
 	if err != nil {
 		return err
 	}
-	outType := reflect.TypeFor[Out]()
-	bindConfig := app.bindConfigSnapshot()
 
-	// Type to cache the reflect.Value and pointer together.
-	type PooledIn struct {
-		ptr *In
-		val reflect.Value
-	}
-
-	// Pool for input structs to minimize allocations.
-	pool := sync.Pool{
-		New: func() any {
-			ptr := new(In)
-			return &PooledIn{
-				ptr: ptr,
-				val: reflect.ValueOf(ptr).Elem(),
-			}
-		},
-	}
-
-	// Define the wrapper handler.
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pooled := pool.Get().(*PooledIn)
-		in := pooled.ptr
-		defer func() {
-			// Zero out the struct before putting it back.
-			var zero In
-			*in = zero
-			pool.Put(pooled)
-		}()
-
-		// 1. Extract and bind parameters.
-		if err := extractor(r.Context(), r, in, pooled.val, &bindConfig); err != nil {
-			if bindErr, ok := errors.AsType[*bind.BindError](err); ok {
-				if bindErr.Source == "body" &&
-					errors.Is(bindErr.Err, bind.ErrUnsupportedMediaType) {
-					handleError(app, w, r, problem.Problemf(
-						http.StatusUnsupportedMediaType,
-						"Unsupported Media Type",
-						"request body must use application/json, a +json media type, or a declared JSON media type",
-					))
-				} else if bindErr.Source == "auth" {
-					if bindErr.Challenge != "" {
-						w.Header().Set("WWW-Authenticate", bindErr.Challenge)
-					}
-					handleError(app, w, r, problem.Unauthorized(bindErr.Err.Error()))
-				} else if _, ok := errors.AsType[*http.MaxBytesError](
-					bindErr.Err,
-				); ok {
-					handleError(app, w, r, bindErr.Err)
-				} else {
-					handleError(
-						app,
-						w,
-						r,
-						problem.ValidationProblem(
-							"Request extraction or validation failed",
-							[]problem.InvalidParam{
-								{
-									Name:   bindErr.Field,
-									In:     bindErr.Source,
-									Reason: bindErr.Err.Error(),
-								},
-							},
-						),
-					)
-				}
-			} else {
-				if prob, ok := errors.AsType[*problem.Details](err); ok {
-					handleError(app, w, r, prob)
-				} else {
-					handleError(app, w, r, problem.BadRequest(err.Error()))
-				}
-			}
+		in, ok := plan.bindAndValidate(app, w, r, httpRequestLabels)
+		if !ok {
 			return
 		}
 
-		// 2. Run validator if present.
-		if app.validator != nil {
-			if err := app.validator.Struct(in); err != nil {
-				if vErr, ok := errors.AsType[validator.ValidationErrors](err); ok {
-					handleError(
-						app,
-						w,
-						r,
-						problem.ValidationProblem(
-							"Input validation failed",
-							problem.FromValidationErrors(vErr, customMessages),
-						),
-					)
-				} else {
-					handleError(app, w, r, problem.BadRequest(err.Error()))
-				}
-				return
-			}
-		}
-
-		// 3. Call the user handler.
-		out, err := handler(r.Context(), *in)
+		out, err := handler(r.Context(), in)
 		if err != nil {
 			handleError(app, w, r, err)
 			return
 		}
 
-		// 4. Render the compiled success response.
 		if err := responsePlan.write(w, r, out); err != nil {
 			handleResponseWriteError(app, w, r, err)
 		}
 	})
 
-	// Apply route-local middleware, then group middleware.
-	finalHandler := wrapHandler(h, meta.middleware)
-	groupMW := r.Middleware()
-	finalHandler = wrapHandler(finalHandler, groupMW)
+	route := meta.route(method, r.Prefix()+pattern, plan.schema, responsePlan.descriptor())
+	return registerEndpoint(r, pattern, h, meta, route)
+}
 
-	fullPattern := r.Prefix() + pattern
-	route := &Route{
-		Method:      method,
-		Pattern:     fullPattern,
-		Status:      meta.status,
-		Summary:     meta.summary,
-		Description: meta.description,
-		OperationID: meta.operationID,
-		Deprecated:  meta.deprecated,
-		Internal:    meta.internal,
-		Tags:        meta.tags,
-		Security:    meta.security,
-		Schema:      schema,
-		OutputType:  outType,
-		middleware: append(
-			slices.Clone(groupMW),
-			meta.middleware...,
-		),
-		operation: &contract.Operation{
-			Method:      method,
-			Pattern:     fullPattern,
-			Status:      meta.status,
-			Summary:     meta.summary,
-			Description: meta.description,
-			OperationID: meta.operationID,
-			Deprecated:  meta.deprecated,
-			Internal:    meta.internal,
-			Tags:        slices.Clone(meta.tags),
-			Security:    cloneSecurity(meta.security),
-			Request:     schema,
-			Response:    responsePlan.descriptor(),
-		},
-		openapi:        cloneOpenAPIOperation(meta.openapi),
-		openapiPatches: cloneOpenAPIOperationPatches(meta.openapiPatches),
-	}
-	if err := bind.ValidatePathPattern(fullPattern, schema); err != nil {
+func registerEndpoint(r Router, pattern string, h http.Handler, meta routeMeta, route *Route) error {
+	if err := bind.ValidatePathPattern(route.Pattern, route.Schema); err != nil {
 		return err
 	}
-
-	// Register with the router.
-	if err := registerRoute(r, method, pattern, finalHandler, route); err != nil {
-		return err
-	}
-	registerAuthSecurity(app, route, schema.Auth)
-
-	return nil
+	handler := wrapHandler(wrapHandler(h, meta.middleware), r.Middleware())
+	return registerRoute(r, route.Method, pattern, handler, route)
 }
 
 func registerRoute(
@@ -325,40 +322,6 @@ func registerRoute(
 	return r.Handle(method, pattern, handler, route)
 }
 
-func registerAuthSecurity(app *App, route *Route, auths []bind.AuthScheme) {
-	if len(auths) == 0 {
-		return
-	}
-
-	app.mu.Lock()
-	defer app.mu.Unlock()
-	required := make(map[string][]string)
-	for _, auth := range auths {
-		app.securitySchemes[auth.Name] = SecurityScheme{
-			Type:         auth.Type,
-			Description:  auth.Description,
-			Scheme:       auth.Scheme,
-			BearerFormat: auth.BearerFmt,
-			In:           auth.In,
-			Name:         auth.ParamName,
-		}
-		if auth.Required {
-			required[auth.Name] = []string{}
-		}
-	}
-
-	// Multiple required credentials are an AND relationship in OpenAPI, so
-	// represent them in one security requirement object. Explicit route
-	// security options remain authoritative.
-	if len(route.Security) == 0 && len(required) > 0 {
-		route.Security = []map[string][]string{required}
-	}
-	if route.operation != nil {
-		route.operation.Security = cloneSecurity(route.Security)
-	}
-	app.openapiVersion++
-}
-
 func handleError(app *App, w http.ResponseWriter, r *http.Request, err error) {
 	app.mu.RLock()
 	errorHandler := app.errorHandler
@@ -371,23 +334,19 @@ func handleError(app *App, w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 
-	if prob, ok := errors.AsType[*problem.Details](err); ok {
-		render.Problem(w, prob.Status, prob)
-	} else if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		render.Problem(
-			w,
-			http.StatusRequestEntityTooLarge,
-			problem.PayloadTooLarge(
-				"request body exceeds maximum allowed size of "+humanBytes(maxBytesErr.Limit),
-			),
-		)
-	} else {
-		// Default behavior for non-Problem errors
-		render.Problem(
-			w,
-			http.StatusInternalServerError,
-			problem.InternalServerError("internal server error"),
-		)
+	prob, ok := errors.AsType[*problem.Details](err)
+	if !ok {
+		if size, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			prob = problem.PayloadTooLarge("request body exceeds maximum allowed size of " + humanBytes(size.Limit))
+		} else {
+			prob = problem.InternalServerError("internal server error")
+		}
+	}
+	if writeErr := render.Problem(w, prob.Status, prob); writeErr != nil {
+		app.observeError(r.Context(), writeErr)
+		if !responseCommitted(w) {
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		}
 	}
 }
 

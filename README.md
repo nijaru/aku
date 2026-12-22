@@ -1,32 +1,12 @@
 # Aku
 
-> [!IMPORTANT]
-> **Aku** is an API-first, typesafe Go web framework built on the standard library's `net/http`, designed for building APIs and web backends.
+Aku is a Go HTTP framework for typed APIs. Register a handler with Go request
+and response types. Aku compiles the binding and response plans once, then
+uses the same route metadata for introspection and OpenAPI.
 
-Aku sits between raw `net/http` and full-stack application frameworks. It gives you typed request and response contracts, validation, and OpenAPI while remaining a standard `http.Handler`. You can use its HTTP features as a framework or compose them with ordinary Go handlers, middleware, databases, authentication, templates, and frontend tooling.
-
-## Features
-
-- **Standard Library First**: Built on `net/http` and Go's modern `http.ServeMux`. Pure `http.Handler` compatibility.
-- **Library-like Composition**: Aku owns the API boundary without owning your application architecture or infrastructure choices.
-- **Typesafe Extraction**: Automatically map Path, Query, Header, Cookie, Form, and JSON Body into a single request struct.
-- **Precompiled Extraction Plans**: Reflection inspects handler types at registration; request handling reuses the resulting binding plan and coercers.
-- **Automatic OpenAPI 3.0**: Generates documentation, including schemas and security requirements, from your Go types.
-- **Validation**: Support for `go-playground/validator` tags (opt in with `WithValidator`) and explicit `Validate() error` hooks.
-- **Streaming & SSE**: First-class support for `io.Reader` streaming and Server-Sent Events.
-- **Middleware Suite**: Recovery, timeouts, CORS, compression, security headers, rate limiting,
-  circuit breaking, health checks, and OpenTelemetry hooks.
-- **Integration Testing**: The repo's integration suite uses chainable helpers to keep API assertions readable.
-
-## Performance
-
-Aku is designed with a **low-allocation philosophy**. By inspecting Go types at route registration time, Aku precomputes extraction steps and coercers for every handler. At runtime, the request path reuses those plans and pooled input values. Field assignment still uses `reflect.Value`; the optimization is avoiding repeated type inspection and coercer construction, not code-generated zero-reflection execution.
-
-- **Pre-compiled Binding**: Avoids repeated reflection-based type inspection and conversion setup on each request.
-- **Buffer & Struct Reuse**: Extensive use of `sync.Pool` to minimize GC pressure.
-- **Standard Library Speed**: Built directly on `http.ServeMux` with minimal wrapping.
-
-*Benchmark results are environment-sensitive; see `benchmark_test.go` for the comparison suite and rerun it on your target hardware.*
+An app is an `http.Handler` backed by `http.ServeMux`. Mix typed routes with
+standard handlers and middleware. Use ordinary Go code for application state,
+storage, and background work.
 
 ## Quick Start
 
@@ -283,7 +263,13 @@ intentionally not included in OpenAPI.
 
 ## Server Runtime
 
-`app.Run(addr)` creates a standard `http.Server` with bounded defaults:
+`app.Run(addr)` listens for SIGINT and SIGTERM. If your application owns the
+listener and cancellation policy, use `app.Serve(ctx, listener)` instead.
+Both freeze registration. On shutdown Aku drains active HTTP requests up to
+`ShutdownTimeout`, then closes remaining HTTP connections and returns the
+shutdown error. Applications must close upgraded WebSocket sessions themselves.
+
+Both entry points use these `http.Server` defaults:
 `ReadHeaderTimeout=5s`, `ReadTimeout=30s`, `WriteTimeout=30s`, and
 `IdleTimeout=120s`. For long-lived streaming endpoints, set the write timeout
 to zero or construct your own `http.Server` with `app` as the handler.
@@ -296,6 +282,10 @@ app := aku.New(aku.WithServerTimeouts(aku.ServerTimeouts{
 	Idle:       120 * time.Second,
 }))
 ```
+
+Aku closes reader responses that implement `io.ReadCloser`. SSE producers
+should select on request cancellation when sending events. Once headers are
+committed, stream failures go to error observers rather than a second response.
 
 ## Browser Applications
 

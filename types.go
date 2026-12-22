@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nijaru/aku/internal/bind"
+	"github.com/nijaru/aku/internal/render"
 )
 
 // SecurityScheme describes an authentication scheme for the API.
@@ -53,12 +54,9 @@ type Stream struct {
 	ContentType string
 }
 
-// Event represents a single Server-Sent Event.
-type Event struct {
-	ID    string
-	Event string
-	Data  any
-}
+// Event represents a single Server-Sent Event. It is an alias for the
+// renderer's event type so SSE channels can be passed through directly.
+type Event = render.SSEEvent
 
 // SSE represents a Server-Sent Events response.
 type SSE struct {
