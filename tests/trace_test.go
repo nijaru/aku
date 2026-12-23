@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/internal/testutil"
+	"github.com/nijaru/aku/test"
 	"github.com/nijaru/aku/middleware"
 )
 
@@ -20,7 +20,7 @@ func TestMiddleware_RequestID(t *testing.T) {
 	})
 
 	t.Run("Generates new ID", func(t *testing.T) {
-		resp := testutil.Test(t, app).
+		resp := test.Test(t, app).
 			Get("/trace").
 			Do()
 
@@ -37,7 +37,7 @@ func TestMiddleware_RequestID(t *testing.T) {
 
 	t.Run("Propagates existing ID", func(t *testing.T) {
 		existingID := "test-id-123"
-		resp := testutil.Test(t, app).
+		resp := test.Test(t, app).
 			Get("/trace").
 			WithHeader("X-Request-ID", existingID).
 			Do()

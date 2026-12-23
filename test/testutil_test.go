@@ -1,4 +1,4 @@
-package testutil_test
+package test_test
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/internal/testutil"
+	"github.com/nijaru/aku/test"
 )
 
 type User struct {
@@ -25,7 +25,7 @@ func TestTester_Fixes(t *testing.T) {
 		return in.Body, nil
 	})
 
-	at := testutil.Test(t, app)
+	at := test.Test(t, app)
 
 	t.Run("Body exhaustion fix", func(t *testing.T) {
 		req := at.Post("/echo").WithJSON(User{ID: 1, Name: "Alice"})
@@ -68,7 +68,7 @@ func TestTester_WithBody(t *testing.T) {
 		return in.Body, nil
 	})
 
-	at := testutil.Test(t, app)
+	at := test.Test(t, app)
 	at.Post("/body").
 		WithBody(strings.NewReader(`{"foo":"bar"}`)).
 		ExpectStatus(http.StatusOK).

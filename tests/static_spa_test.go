@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/internal/testutil"
+	"github.com/nijaru/aku/test"
 )
 
 func TestStaticSPA(t *testing.T) {
@@ -25,7 +25,7 @@ func TestStaticSPA(t *testing.T) {
 	app.Static("/app/", spaDir, aku.WithSPA())
 
 	t.Run("Serves existing file", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Get("/app/style.css").
 			ExpectStatus(http.StatusOK).
 			ExpectBody("css\n")
@@ -44,13 +44,13 @@ func TestStaticSPA(t *testing.T) {
 	})
 
 	t.Run("Does not fallback for missing file with extension", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Get("/app/missing.js").
 			ExpectStatus(http.StatusNotFound)
 	})
 
 	t.Run("Serves index.html for root", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Get("/app/").
 			ExpectStatus(http.StatusOK).
 			ExpectBody("index\n")

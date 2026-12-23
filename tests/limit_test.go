@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/internal/testutil"
+	"github.com/nijaru/aku/test"
 	"github.com/nijaru/aku/middleware"
 )
 
@@ -23,13 +23,13 @@ func TestMiddleware_Limit(t *testing.T) {
 	})
 
 	t.Run("Allow first request", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Get("/limited").
 			ExpectStatus(http.StatusOK)
 	})
 
 	t.Run("Deny second request immediately", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Get("/limited").
 			ExpectStatus(http.StatusTooManyRequests)
 	})

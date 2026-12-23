@@ -304,12 +304,14 @@ go run ./examples/reference
 
 ## Testing
 
-Aku's integration tests live in `tests/` and use repo-local helpers in
-`internal/testutil` to keep assertions concise.
+Aku's test helpers are in the public `aku/test` package:
 
-That helper stays internal for now; the public API is the framework itself, not
-another testing abstraction. If you need to write your own Aku tests, use
-`httptest` directly or copy the patterns that fit your app.
+```go
+test.Test(t, app).Get("/items").ExpectStatus(http.StatusOK)
+```
+
+The helpers are a thin layer over `httptest`; use `httptest` directly when
+the fluent assertions don't fit.
 
 ## License
 

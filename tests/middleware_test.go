@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/internal/testutil"
+	"github.com/nijaru/aku/test"
 	"github.com/nijaru/aku/middleware"
 )
 
@@ -19,7 +19,7 @@ func TestMiddleware_SecurityHeaders_Defaults(t *testing.T) {
 		return "ok", nil
 	})
 
-	testutil.Test(t, app).
+	test.Test(t, app).
 		Get("/secure").
 		ExpectStatus(http.StatusOK).
 		ExpectHeader("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'").
@@ -49,7 +49,7 @@ func TestMiddleware_SecurityHeaders_Custom(t *testing.T) {
 		return "ok", nil
 	})
 
-	testutil.Test(t, app).
+	test.Test(t, app).
 		Get("/secure").
 		ExpectStatus(http.StatusOK).
 		ExpectHeader("Content-Security-Policy", "default-src 'none'").
@@ -70,7 +70,7 @@ func TestMiddleware_SecurityHeaders_DisabledHSTS(t *testing.T) {
 		return "ok", nil
 	})
 
-	resp := testutil.Test(t, app).
+	resp := test.Test(t, app).
 		Get("/secure").
 		Do()
 
@@ -93,7 +93,7 @@ func TestMiddleware_SecurityHeaders_DisabledHeaders(t *testing.T) {
 		return "ok", nil
 	})
 
-	resp := testutil.Test(t, app).
+	resp := test.Test(t, app).
 		Get("/secure").
 		Do()
 
@@ -119,7 +119,7 @@ func TestMiddleware_SecurityHeaders_NoCOEPByDefault(t *testing.T) {
 		return "ok", nil
 	})
 
-	resp := testutil.Test(t, app).
+	resp := test.Test(t, app).
 		Get("/secure").
 		Do()
 
@@ -136,7 +136,7 @@ func TestMiddleware_SecurityHeaders_EmptyOptions(t *testing.T) {
 		return "ok", nil
 	})
 
-	testutil.Test(t, app).
+	test.Test(t, app).
 		Get("/secure").
 		ExpectStatus(http.StatusOK).
 		ExpectHeader("X-Content-Type-Options", "nosniff")
@@ -150,7 +150,7 @@ func TestMiddleware_Recover(t *testing.T) {
 		panic("boom")
 	})
 
-	testutil.Test(t, app).
+	test.Test(t, app).
 		Get("/panic").
 		ExpectStatus(http.StatusInternalServerError).
 		ExpectJSON(map[string]any{
@@ -174,7 +174,7 @@ func TestMiddleware_Timeout(t *testing.T) {
 		}
 	})
 
-	testutil.Test(t, app).
+	test.Test(t, app).
 		Get("/slow").
 		ExpectStatus(http.StatusInternalServerError)
 }
@@ -192,7 +192,7 @@ func TestMiddleware_CORS(t *testing.T) {
 	})
 
 	t.Run("Valid Origin", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Get("/cors").
 			WithHeader("Origin", "http://example.com").
 			ExpectStatus(http.StatusOK).
@@ -201,7 +201,7 @@ func TestMiddleware_CORS(t *testing.T) {
 	})
 
 	t.Run("Invalid Origin", func(t *testing.T) {
-		resp := testutil.Test(t, app).
+		resp := test.Test(t, app).
 			Get("/cors").
 			WithHeader("Origin", "http://attacker.com").
 			Do()
@@ -214,14 +214,14 @@ func TestMiddleware_CORS(t *testing.T) {
 	t.Run("Plain Options passes through", func(t *testing.T) {
 		// A plain OPTIONS request is not a preflight; it must reach the
 		// handler instead of short-circuiting with 204.
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Options("/cors").
 			WithHeader("Origin", "http://example.com").
 			ExpectStatus(http.StatusMethodNotAllowed)
 	})
 
 	t.Run("Preflight", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Options("/cors").
 			WithHeader("Origin", "http://example.com").
 			WithHeader("Access-Control-Request-Method", "POST").

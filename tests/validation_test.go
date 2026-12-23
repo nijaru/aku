@@ -7,7 +7,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/internal/testutil"
+	"github.com/nijaru/aku/test"
 )
 
 type ValidationRequest struct {
@@ -28,7 +28,7 @@ func TestValidationMessages(t *testing.T) {
 	})
 
 	t.Run("Custom query message", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Post("/validate?age=10").
 			WithJSON(map[string]string{"email": "test@example.com"}).
 			ExpectStatus(http.StatusUnprocessableEntity).
@@ -55,7 +55,7 @@ func TestValidationMessages(t *testing.T) {
 	})
 
 	t.Run("Custom body message", func(t *testing.T) {
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Post("/validate?age=20").
 			WithJSON(map[string]string{"email": "invalid-email"}).
 			ExpectStatus(http.StatusUnprocessableEntity).
@@ -89,7 +89,7 @@ func TestValidationMessages(t *testing.T) {
 			return "ok", nil
 		})
 
-		testutil.Test(t, app2).
+		test.Test(t, app2).
 			Get("/default").
 			ExpectStatus(http.StatusUnprocessableEntity).
 			ExpectJSONFunc(func(m map[string]any) error {

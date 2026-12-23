@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/internal/testutil"
+	"github.com/nijaru/aku/test"
 	"github.com/nijaru/aku/pagination"
 )
 
@@ -21,7 +21,7 @@ func TestPaginationPageInput_DefaultsWhenQueryMissing(t *testing.T) {
 		return map[string]int{"offset": offset, "limit": limit}, nil
 	})
 
-	testutil.Test(t, app).
+	test.Test(t, app).
 		Get("/items").
 		ExpectStatus(http.StatusOK).
 		ExpectJSON(map[string]int{"offset": 0, "limit": 20})
@@ -34,7 +34,7 @@ func TestPaginationPageInput_BindsProvidedQuery(t *testing.T) {
 		return map[string]int{"offset": offset, "limit": limit}, nil
 	})
 
-	testutil.Test(t, app).
+	test.Test(t, app).
 		Get("/items?offset=40&limit=10").
 		ExpectStatus(http.StatusOK).
 		ExpectJSON(map[string]int{"offset": 40, "limit": 10})

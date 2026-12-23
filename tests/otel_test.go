@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/internal/testutil"
+	"github.com/nijaru/aku/test"
 	"github.com/nijaru/aku/middleware/otelaku"
 	"github.com/nijaru/aku/problem"
 	"go.opentelemetry.io/otel/sdk/trace"
@@ -36,7 +36,7 @@ func TestOTelMiddleware(t *testing.T) {
 
 	t.Run("Names span with route pattern", func(t *testing.T) {
 		sr.Reset()
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Get("/users/123").
 			ExpectStatus(http.StatusOK).
 			ExpectJSON("hello 123")
@@ -52,7 +52,7 @@ func TestOTelMiddleware(t *testing.T) {
 
 	t.Run("Records error on span", func(t *testing.T) {
 		sr.Reset()
-		testutil.Test(t, app).
+		test.Test(t, app).
 			Get("/error").
 			ExpectStatus(http.StatusBadRequest)
 
