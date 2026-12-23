@@ -21,13 +21,23 @@ type Cursor struct {
 // Params returns offset and limit with clamping/defaults applied.
 // Offset is clamped to >=0. Limit defaults to 20 and is capped at 100.
 func (p Page) Params() (offset, limit int) {
+	return p.ParamsWith(20, 100)
+}
+
+// ParamsWith is like Params but uses the given default and maximum limit.
+// A non-positive defaultLimit falls back to 20; a non-positive maxLimit
+// disables the cap.
+func (p Page) ParamsWith(defaultLimit, maxLimit int) (offset, limit int) {
 	offset = max(p.Offset, 0)
 	limit = p.Limit
 	if limit <= 0 {
-		limit = 20
+		limit = defaultLimit
+		if limit <= 0 {
+			limit = 20
+		}
 	}
-	if limit > 100 {
-		limit = 100
+	if maxLimit > 0 {
+		limit = min(limit, maxLimit)
 	}
 	return offset, limit
 }
@@ -35,14 +45,24 @@ func (p Page) Params() (offset, limit int) {
 // Params returns after, before, and limit with clamping/defaults applied.
 // Limit defaults to 20 and is capped at 100.
 func (c Cursor) Params() (after, before string, limit int) {
+	return c.ParamsWith(20, 100)
+}
+
+// ParamsWith is like Params but uses the given default and maximum limit.
+// A non-positive defaultLimit falls back to 20; a non-positive maxLimit
+// disables the cap.
+func (c Cursor) ParamsWith(defaultLimit, maxLimit int) (after, before string, limit int) {
 	after = c.After
 	before = c.Before
 	limit = c.Limit
 	if limit <= 0 {
-		limit = 20
+		limit = defaultLimit
+		if limit <= 0 {
+			limit = 20
+		}
 	}
-	if limit > 100 {
-		limit = 100
+	if maxLimit > 0 {
+		limit = min(limit, maxLimit)
 	}
 	return after, before, limit
 }

@@ -39,7 +39,7 @@ func RequireBearer() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !hasBearerCredentials(r.Header.Get("Authorization")) {
-				write401(w, "Missing or invalid bearer token")
+				write401(w, "Missing or invalid bearer token", true)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -49,12 +49,13 @@ func RequireBearer() func(http.Handler) http.Handler {
 
 // RequireAPIKey middleware returns 401 if the specified header is missing
 // or empty. It does not verify the key or authorize a subject. Use it when the
-// key value is not needed in the handler itself and verification is elsewhere.
+// Unlike RequireBearer it sets no WWW-Authenticate header, since the
+// credential is not a Bearer token.
 func RequireAPIKey(headerName string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get(headerName) == "" {
-				write401(w, "Missing API key")
+				write401(w, "Missing API key", false)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -67,9 +68,11 @@ func hasBearerCredentials(value string) bool {
 	return len(parts) == 2 && strings.EqualFold(parts[0], "Bearer")
 }
 
-func write401(w http.ResponseWriter, detail string) {
+func write401(w http.ResponseWriter, detail string, bearerChallenge bool) {
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.Header().Set("WWW-Authenticate", "Bearer")
+	if bearerChallenge {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
 	w.WriteHeader(http.StatusUnauthorized)
 	_ = json.NewEncoder(w).Encode(struct {
 		Type   string `json:"type"`

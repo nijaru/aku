@@ -120,6 +120,10 @@ func TestFile_ValidateMIME(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
+	if err := f.ValidateMIME("text/plain"); err != nil {
+		t.Fatalf("expected bare media type to match detected type: %v", err)
+	}
+
 	if err := f.ValidateMIME("application/json"); err == nil {
 		t.Fatal("expected MIME validation error")
 	}

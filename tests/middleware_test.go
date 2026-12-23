@@ -211,6 +211,15 @@ func TestMiddleware_CORS(t *testing.T) {
 		}
 	})
 
+	t.Run("Plain Options passes through", func(t *testing.T) {
+		// A plain OPTIONS request is not a preflight; it must reach the
+		// handler instead of short-circuiting with 204.
+		testutil.Test(t, app).
+			Options("/cors").
+			WithHeader("Origin", "http://example.com").
+			ExpectStatus(http.StatusMethodNotAllowed)
+	})
+
 	t.Run("Preflight", func(t *testing.T) {
 		testutil.Test(t, app).
 			Options("/cors").

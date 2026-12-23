@@ -3,6 +3,7 @@ package file
 import (
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"slices"
@@ -73,10 +74,24 @@ func (f File) ValidateMIME(allowed ...string) error {
 	if err != nil {
 		return fmt.Errorf("failed to detect content type: %w", err)
 	}
-	if !slices.Contains(allowed, ct) {
+	if !slices.ContainsFunc(allowed, func(a string) bool {
+		return mimeTypeMatch(ct, a)
+	}) {
 		return fmt.Errorf("file content type %q is not allowed", ct)
 	}
 	return nil
+}
+
+// mimeTypeMatch reports whether detected and allowed name the same media
+// type, ignoring parameters such as charset. If either value fails to
+// parse as a media type, it falls back to an exact string comparison.
+func mimeTypeMatch(detected, allowed string) bool {
+	d, _, errD := mime.ParseMediaType(detected)
+	a, _, errA := mime.ParseMediaType(allowed)
+	if errD == nil && errA == nil {
+		return d == a
+	}
+	return detected == allowed
 }
 
 // Validate validates size and MIME type in one call.

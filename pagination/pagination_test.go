@@ -52,6 +52,25 @@ func TestCursor_Params(t *testing.T) {
 			t.Fatalf("expected limit=100, got %d", limit)
 		}
 	})
+
+	t.Run("ParamsWith custom default and cap", func(t *testing.T) {
+		p := Page{}
+		if offset, limit := p.ParamsWith(50, 1000); offset != 0 || limit != 50 {
+			t.Fatalf("expected offset=0, limit=50, got %d, %d", offset, limit)
+		}
+		p = Page{Limit: 5000}
+		if _, limit := p.ParamsWith(50, 1000); limit != 1000 {
+			t.Fatalf("expected limit capped at 1000, got %d", limit)
+		}
+		p = Page{Limit: 5000}
+		if _, limit := p.ParamsWith(50, 0); limit != 5000 {
+			t.Fatalf("expected no cap, got %d", limit)
+		}
+		c := Cursor{Limit: 5000}
+		if _, _, limit := c.ParamsWith(10, 100); limit != 100 {
+			t.Fatalf("expected cursor limit capped at 100, got %d", limit)
+		}
+	})
 }
 
 func TestBuildLinks_Cursor(t *testing.T) {

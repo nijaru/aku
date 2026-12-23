@@ -220,6 +220,9 @@ func TestRequireAPIKeyMiddleware(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", rec.Code)
 	}
+	if got := rec.Header().Get("WWW-Authenticate"); got != "" {
+		t.Fatalf("expected no WWW-Authenticate for API key challenge, got %q", got)
+	}
 
 	req2 := httptest.NewRequest(http.MethodGet, "/test", nil)
 	req2.Header.Set("X-API-Key", "secret-key")

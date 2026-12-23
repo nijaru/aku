@@ -103,7 +103,10 @@ func Recover(next http.Handler) http.Handler {
 	})
 }
 
-// Timeout returns a middleware that cancels the request context after a duration.
+// Timeout returns a middleware that cancels the request context after a
+// duration. It writes no response: a handler that ignores its context will
+// still complete normally after the deadline, so handlers must observe
+// ctx.Done() to enforce the timeout.
 func Timeout(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +167,7 @@ func CORS(opts CORSOptions) func(http.Handler) http.Handler {
 			}
 
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			if r.Method == http.MethodOptions {
+			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				addVary(w.Header(), "Access-Control-Request-Method")
 				addVary(w.Header(), "Access-Control-Request-Headers")
 				if len(opts.AllowedMethods) > 0 {
