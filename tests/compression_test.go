@@ -40,8 +40,9 @@ func TestCompressionMiddleware(t *testing.T) {
 			t.Errorf("expected Content-Encoding br, got %s", rec.Header().Get("Content-Encoding"))
 		}
 
-		br := brotli.NewReader(rec.Body)
+		br := brotli.GetReader(rec.Body)
 		data, err := io.ReadAll(br)
+		brotli.PutReader(br)
 		if err != nil {
 			t.Fatal(err)
 		}
