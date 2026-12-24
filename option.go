@@ -30,7 +30,7 @@ func WithValidator(v Validator) Option {
 			gpv.RegisterTagNameFunc(func(fld reflect.StructField) string {
 				// Try JSON first, then Query, Header, Cookie, Path, and Form.
 				for _, tag := range []string{"json", "query", "header", "cookie", "path", "form"} {
-					name := strings.Split(fld.Tag.Get(tag), ",")[0]
+					name, _, _ := strings.Cut(fld.Tag.Get(tag), ",")
 					if name != "" && name != "-" {
 						return name
 					}

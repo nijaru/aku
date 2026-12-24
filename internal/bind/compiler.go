@@ -415,7 +415,7 @@ func getCustomMessages(typ reflect.Type, stack map[reflect.Type]bool) map[string
 		// Check tags in priority order
 		for _, tag := range []string{"json", "query", "header", "cookie", "path", "form"} {
 			if t := field.Tag.Get(tag); t != "" {
-				name = strings.Split(t, ",")[0]
+				name, _, _ = strings.Cut(t, ",")
 				break
 			}
 		}

@@ -450,12 +450,7 @@ func (g *generator) applyValidation(s *Schema, tag string) {
 	}
 	parts := strings.SplitSeq(tag, ",")
 	for part := range parts {
-		kv := strings.Split(part, "=")
-		key := kv[0]
-		var val string
-		if len(kv) > 1 {
-			val = kv[1]
-		}
+		key, val, _ := strings.Cut(part, "=")
 
 		switch key {
 		case "min":
@@ -502,7 +497,7 @@ func (g *generator) applyValidation(s *Schema, tag string) {
 			if val == "" {
 				continue
 			}
-			options := strings.Split(val, " ")
+			options := strings.Fields(val)
 			for _, opt := range options {
 				// Parse based on target type
 				if s.Type == "integer" {

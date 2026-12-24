@@ -3,6 +3,7 @@ package pagination
 import (
 	"fmt"
 	"net/url"
+	"slices"
 )
 
 // Page represents offset-based pagination.
@@ -142,7 +143,7 @@ func BuildLinks(rawURL, nextCursor, prevCursor string, limit int) Links {
 func cloneValues(values url.Values) url.Values {
 	clone := make(url.Values, len(values))
 	for key, items := range values {
-		clone[key] = append([]string(nil), items...)
+		clone[key] = slices.Clone(items)
 	}
 	return clone
 }
