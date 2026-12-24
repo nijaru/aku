@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -245,12 +244,6 @@ func (w *loggingResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-var brotliPool = sync.Pool{
-	New: func() any {
-		return brotli.NewWriter(nil)
-	},
-}
-
 // Compress returns a middleware that compresses HTTP responses using Brotli, Zstandard, or Gzip.
 // It prioritizes Brotli, then Zstandard, then Gzip.
 func Compress(next http.Handler) http.Handler {
@@ -260,12 +253,9 @@ func Compress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ae := r.Header.Get("Accept-Encoding")
 
-		// 1. Brotli (Custom pooled implementation)
+		// 1. Brotli (pooled via github.com/nijaru/brotli)
 		if acceptsEncoding(ae, "br") {
-			// Check if we should compress based on content type if possible,
-			// but we often don't know it until WriteHeader is called.
-			bw := brotliPool.Get().(*brotli.Writer)
-			bw.Reset(w)
+			bw := brotli.GetWriter(w)
 
 			cw := &brotliResponseWriter{
 				ResponseWriter: w,
@@ -276,9 +266,9 @@ func Compress(next http.Handler) http.Handler {
 					cw.decideUncompressed()
 				}
 				if cw.compressed {
-					bw.Close()
+					_ = bw.Close()
 				}
-				brotliPool.Put(bw)
+				brotli.PutWriter(bw)
 			}()
 
 			next.ServeHTTP(cw, r)
