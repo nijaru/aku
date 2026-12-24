@@ -130,20 +130,3 @@ func (hc *HealthChecker) snapshot() map[string]CheckFunc {
 func HealthyCheck(_ context.Context) error {
 	return nil
 }
-
-// Middleware intercepts /health and /ready before forwarding to next.
-// This allows attaching health endpoints to any http.Handler without
-// polluting the application router.
-func (hc *HealthChecker) Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/health":
-			hc.Liveness().ServeHTTP(w, r)
-			return
-		case "/ready":
-			hc.Readiness().ServeHTTP(w, r)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}

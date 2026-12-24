@@ -135,7 +135,12 @@ func newApp() (*aku.App, error) {
 			middleware.BodySizeLimit(middleware.BodySizeLimitConfig{MaxBodyBytes: 8 << 20}),
 		),
 	)
-	app.Use(checks.Middleware)
+	if err := app.HandleHTTP(http.MethodGet, "/health", checks.Liveness()); err != nil {
+		return nil, err
+	}
+	if err := app.HandleHTTP(http.MethodGet, "/ready", checks.Readiness()); err != nil {
+		return nil, err
+	}
 	if err := aku.Post(
 		app,
 		"/api/items/{id}",

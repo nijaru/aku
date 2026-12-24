@@ -7,11 +7,11 @@ import (
 	"io"
 	"net/http"
 	"reflect"
-	"strconv"
 	"sync"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/nijaru/aku/internal/bind"
+	"github.com/nijaru/aku/internal/bytesize"
 	"github.com/nijaru/aku/internal/render"
 	"github.com/nijaru/aku/problem"
 )
@@ -337,7 +337,7 @@ func handleError(app *App, w http.ResponseWriter, r *http.Request, err error) {
 	prob, ok := errors.AsType[*problem.Details](err)
 	if !ok {
 		if size, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			prob = problem.PayloadTooLarge("request body exceeds maximum allowed size of " + humanBytes(size.Limit))
+			prob = problem.PayloadTooLarge("request body exceeds maximum allowed size of " + bytesize.HumanBytes(size.Limit))
 		} else {
 			prob = problem.InternalServerError("internal server error")
 		}
@@ -348,33 +348,6 @@ func handleError(app *App, w http.ResponseWriter, r *http.Request, err error) {
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		}
 	}
-}
-
-func humanBytes(b int64) string {
-	const (
-		kb = 1024
-		mb = kb * 1024
-		gb = mb * 1024
-	)
-	switch {
-	case b >= gb:
-		return formatBytes(b, gb, "GB")
-	case b >= mb:
-		return formatBytes(b, mb, "MB")
-	case b >= kb:
-		return formatBytes(b, kb, "KB")
-	default:
-		return strconv.FormatInt(b, 10) + " B"
-	}
-}
-
-func formatBytes(n, unit int64, suffix string) string {
-	if n%unit == 0 {
-		return strconv.FormatInt(n/unit, 10) + " " + suffix
-	}
-	quo := n / unit
-	rem := (n % unit * 10) / unit
-	return strconv.FormatInt(quo, 10) + "." + strconv.FormatInt(rem, 10) + " " + suffix
 }
 
 func streamResponse(out any) (Stream, bool) {

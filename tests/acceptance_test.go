@@ -103,7 +103,12 @@ func TestAcceptance_ApplicationSurface(t *testing.T) {
 
 	checks := middleware.NewHealthChecker()
 	checks.Add("database", middleware.HealthyCheck)
-	app.Use(checks.Middleware)
+	if err := app.HandleHTTP(http.MethodGet, "/health", checks.Liveness()); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.HandleHTTP(http.MethodGet, "/ready", checks.Readiness()); err != nil {
+		t.Fatal(err)
+	}
 
 	webRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(webRoot, "index.html"), []byte("<html>app</html>\n"), 0o644); err != nil {

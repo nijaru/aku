@@ -2,7 +2,10 @@ package middleware
 
 import (
 	"net/http"
-	"strconv"
+
+	"github.com/nijaru/aku/internal/bytesize"
+	"github.com/nijaru/aku/internal/render"
+	"github.com/nijaru/aku/problem"
 )
 
 // BodySizeLimitConfig configures the request body size limit middleware.
@@ -42,39 +45,8 @@ func BodySizeLimit(cfg BodySizeLimitConfig) func(http.Handler) http.Handler {
 }
 
 func writeTooLarge(w http.ResponseWriter, limit int64) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusRequestEntityTooLarge)
-	w.Write([]byte(
-		`{"type":"about:blank","title":"Payload Too Large",` +
-			`"status":` + strconv.Itoa(http.StatusRequestEntityTooLarge) +
-			`,"detail":"Request body exceeds maximum allowed size of ` + humanBytes(limit) + `"}`,
-	))
-}
-
-// humanBytes returns a human-readable byte count (e.g. "10 MB").
-func humanBytes(b int64) string {
-	const (
-		_KB = 1024
-		_MB = _KB * 1024
-		_GB = _MB * 1024
+	prob := problem.PayloadTooLarge(
+		"Request body exceeds maximum allowed size of " + bytesize.HumanBytes(limit),
 	)
-	switch {
-	case b >= _GB:
-		return formatNum(b, _GB, "GB")
-	case b >= _MB:
-		return formatNum(b, _MB, "MB")
-	case b >= _KB:
-		return formatNum(b, _KB, "KB")
-	default:
-		return strconv.FormatInt(b, 10) + " B"
-	}
-}
-
-func formatNum(n, unit int64, suffix string) string {
-	if n%unit == 0 {
-		return strconv.FormatInt(n/unit, 10) + " " + suffix
-	}
-	quo := n / unit
-	rem := (n % unit * 10) / unit
-	return strconv.FormatInt(quo, 10) + "." + strconv.FormatInt(rem, 10) + " " + suffix
+	_ = render.Problem(w, prob.Status, prob)
 }

@@ -110,55 +110,6 @@ func TestHealthChecker_Readiness_OneFails(t *testing.T) {
 	}
 }
 
-func TestHealthChecker_Middleware(t *testing.T) {
-	hc := NewHealthChecker()
-	appHit := false
-
-	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		appHit = true
-		w.WriteHeader(http.StatusOK)
-	})
-	handler := hc.Middleware(app)
-
-	// /health should be intercepted
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for /health, got %d", rec.Code)
-	}
-	if appHit {
-		t.Fatal("app handler should not have been called for /health")
-	}
-
-	// /ready should be intercepted
-	appHit = false
-	req = httptest.NewRequest(http.MethodGet, "/ready", nil)
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for /ready, got %d", rec.Code)
-	}
-	if appHit {
-		t.Fatal("app handler should not have been called for /ready")
-	}
-
-	// /users should forward to app
-	appHit = false
-	req = httptest.NewRequest(http.MethodGet, "/users", nil)
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if !appHit {
-		t.Fatal("expected app handler to be called for /users")
-	}
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-}
-
 func TestHealthyCheck(t *testing.T) {
 	if err := HealthyCheck(context.Background()); err != nil {
 		t.Fatalf("HealthyCheck should always return nil")
