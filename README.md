@@ -67,7 +67,7 @@ func main() {
 ## Development
 
 Aku targets the latest stable Go toolchain. The module currently requires Go
-1.26.5 so the framework can use current standard-library APIs and runtime
+1.26.12 so the framework can use current standard-library APIs and runtime
 improvements. Some underlying HTTP semantics come from Go 1.22-era `ServeMux`,
 but older toolchains are not a supported build target.
 
