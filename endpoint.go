@@ -32,6 +32,27 @@ func (a *App) Build() error {
 	return nil
 }
 
+// handler returns the live handler, materializing the endpoint table when
+// it has changed. The steady-state path takes only a read lock.
+func (a *App) handler() (http.Handler, error) {
+	a.mu.RLock()
+	if !a.dirty && a.liveHandler != nil {
+		h := a.liveHandler
+		a.mu.RUnlock()
+		return h, nil
+	}
+	a.mu.RUnlock()
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.dirty {
+		if err := a.materializeLocked(); err != nil {
+			return nil, err
+		}
+	}
+	return a.liveHandler, nil
+}
+
 // materializeLocked rebuilds the live handler from the endpoint table.
 // Callers must hold a.mu.
 func (a *App) materializeLocked() error {
@@ -42,7 +63,7 @@ func (a *App) materializeLocked() error {
 		}
 	}
 	a.mux = mux
-	a.handler = wrapHandler(mux, slices.Clone(a.middleware))
+	a.liveHandler = wrapHandler(mux, slices.Clone(a.middleware))
 	a.dirty = false
 	return nil
 }

@@ -81,7 +81,7 @@ import (
 type App struct {
 	mu                 sync.RWMutex
 	mux                *http.ServeMux
-	handler            http.Handler
+	liveHandler        http.Handler
 	middleware         []func(http.Handler) http.Handler
 	validator          Validator
 	errorHandler       ErrorHandler
@@ -377,16 +377,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		errorInterceptorPool.Put(iw)
 	}()
 
-	a.mu.Lock()
-	if a.dirty {
-		if err := a.materializeLocked(); err != nil {
-			a.mu.Unlock()
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
+	finalHandler, err := a.handler()
+	if err != nil {
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
 	}
-	finalHandler := a.handler
-	a.mu.Unlock()
 
 	finalHandler.ServeHTTP(iw, r)
 
