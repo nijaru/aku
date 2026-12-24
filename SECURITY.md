@@ -22,7 +22,7 @@ Aku is built on Go's `net/http` standard library and follows these principles:
 - **Bounded server defaults** — `App.Run` sets production-oriented connection
   timeouts. Typed JSON bodies default to a 1 MiB limit; configure
   `WithMaxBodyBytes` or `middleware.BodySizeLimit` for the application policy.
-- **Middleware opt-in** — Security headers, rate limiting, and CORS are available
+- **Middleware opt-in** — Security headers, rate limiting, CORS, and CSRF are available
   as middleware but must be explicitly configured.
 - **Problem Details (RFC 9457)** — Error responses follow the Problem Details
   standard, avoiding information leakage through stack traces.
@@ -34,7 +34,6 @@ Aku is built on Go's `net/http` standard library and follows these principles:
 These are outside the framework's scope and must be handled by your application
 or middleware:
 
-- CSRF protection
 - Session management
 - Authentication verification and authorization (Aku extracts Bearer/API-key
   credentials and emits OpenAPI metadata, but does not verify subjects, manage
