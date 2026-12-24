@@ -244,6 +244,12 @@ func (w *loggingResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
+// brotliPool compresses at quality 6, the fork's DefaultCompression and
+// nginx's default. Lower qualities win on large files, but BenchmarkCompressBrotli
+// shows Q6 fastest for the small responses APIs mostly serve (fixed encoder
+// overhead dominates at ~2 KiB), with output size essentially unchanged.
+var brotliPool = brotli.NewWriterPool(6)
+
 // Compress returns a middleware that compresses HTTP responses using Brotli, Zstandard, or Gzip.
 // It prioritizes Brotli, then Zstandard, then Gzip.
 func Compress(next http.Handler) http.Handler {
@@ -255,7 +261,7 @@ func Compress(next http.Handler) http.Handler {
 
 		// 1. Brotli (pooled via github.com/nijaru/brotli)
 		if acceptsEncoding(ae, "br") {
-			bw := brotli.GetWriter(w)
+			bw := brotliPool.Get(w)
 
 			cw := &brotliResponseWriter{
 				ResponseWriter: w,
@@ -263,12 +269,12 @@ func Compress(next http.Handler) http.Handler {
 			}
 			defer func() {
 				if !cw.decided && cw.statusSet {
-					cw.decideUncompressed()
+					cw.decide()
 				}
 				if cw.compressed {
 					_ = bw.Close()
 				}
-				brotli.PutWriter(bw)
+				brotliPool.Put(bw)
 			}()
 
 			next.ServeHTTP(cw, r)
@@ -295,50 +301,29 @@ type brotliResponseWriter struct {
 	compressed bool
 }
 
-// tryDecide commits the response when the decision can be made without
-// waiting for more body: an empty-body status, a pre-set Content-Encoding,
-// or a known Content-Length. It reports whether the decision was made.
-func (w *brotliResponseWriter) tryDecide() bool {
-	if w.decided || !w.statusSet {
-		return false
+// decide commits the response: compress the buffered body when it is at or
+// over the minimum size, compressible, and not already encoded; otherwise
+// write it through uncompressed.
+func (w *brotliResponseWriter) decide() {
+	if w.decided {
+		return
 	}
-	if w.status == http.StatusNoContent || w.status == http.StatusNotModified {
-		w.decideUncompressed()
-		return true
-	}
-	if w.Header().Get("Content-Encoding") != "" {
-		w.decideUncompressed()
-		return true
-	}
-	if cl := w.Header().Get("Content-Length"); cl != "" {
-		if n, err := strconv.Atoi(cl); err == nil {
-			if n >= minBrotliSize && isCompressible(w.Header().Get("Content-Type")) {
-				w.decideCompress()
-			} else {
-				w.decideUncompressed()
-			}
-			return true
+	if w.status == http.StatusNoContent || w.status == http.StatusNotModified ||
+		w.Header().Get("Content-Encoding") != "" ||
+		len(w.buf) < minBrotliSize ||
+		!isCompressible(w.Header().Get("Content-Type")) {
+		w.ResponseWriter.WriteHeader(w.status)
+		if len(w.buf) > 0 {
+			_, _ = w.ResponseWriter.Write(w.buf)
 		}
-	}
-	return false
-}
-
-func (w *brotliResponseWriter) decideCompress() {
-	w.Header().Set("Content-Encoding", "br")
-	addVary(w.Header(), "Accept-Encoding")
-	w.ResponseWriter.WriteHeader(w.status)
-	if len(w.buf) > 0 {
-		_, _ = w.writer.Write(w.buf)
-	}
-	w.buf = nil
-	w.decided = true
-	w.compressed = true
-}
-
-func (w *brotliResponseWriter) decideUncompressed() {
-	w.ResponseWriter.WriteHeader(w.status)
-	if len(w.buf) > 0 {
-		_, _ = w.ResponseWriter.Write(w.buf)
+	} else {
+		w.Header().Set("Content-Encoding", "br")
+		addVary(w.Header(), "Accept-Encoding")
+		w.ResponseWriter.WriteHeader(w.status)
+		if len(w.buf) > 0 {
+			_, _ = w.writer.Write(w.buf)
+		}
+		w.compressed = true
 	}
 	w.buf = nil
 	w.decided = true
@@ -354,7 +339,9 @@ func (w *brotliResponseWriter) WriteHeader(status int) {
 	}
 	w.statusSet = true
 	w.status = status
-	w.tryDecide()
+	if status == http.StatusNoContent || status == http.StatusNotModified {
+		w.decide()
+	}
 }
 
 func (w *brotliResponseWriter) Write(b []byte) (int, error) {
@@ -365,19 +352,12 @@ func (w *brotliResponseWriter) Write(b []byte) (int, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	if !w.decided {
-		w.tryDecide()
-		if !w.decided {
-			w.buf = append(w.buf, b...)
-			if len(w.buf) < minBrotliSize {
-				return len(b), nil
-			}
-			if isCompressible(w.Header().Get("Content-Type")) {
-				w.decideCompress()
-			} else {
-				w.decideUncompressed()
-			}
+		w.buf = append(w.buf, b...)
+		if len(w.buf) < minBrotliSize {
 			return len(b), nil
 		}
+		w.decide()
+		return len(b), nil
 	}
 	if w.compressed {
 		return w.writer.Write(b)
@@ -390,7 +370,7 @@ func (w *brotliResponseWriter) Flush() {
 		w.WriteHeader(http.StatusOK)
 	}
 	if !w.decided {
-		w.decideUncompressed()
+		w.decide()
 	}
 	if w.compressed {
 		_ = w.writer.Flush()
@@ -405,7 +385,7 @@ func (w *brotliResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	if !w.decided {
-		w.decideUncompressed()
+		w.decide()
 	}
 	h, ok := w.ResponseWriter.(http.Hijacker)
 	if !ok {
