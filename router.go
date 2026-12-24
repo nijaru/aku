@@ -37,6 +37,7 @@ type Router interface {
 // caller invokes its handler; route construction and auth registration stay
 // with the caller.
 type requestPlan[In any] struct {
+	validator      Validator
 	extractor      bind.Extractor[In]
 	schema         *bind.Schema
 	bindConfig     bind.Config
@@ -70,6 +71,7 @@ var (
 func newRequestPlan[In any](app *App, mediaTypes []string) *requestPlan[In] {
 	extractor, schema := bind.CompilerWithJSONMediaTypes[In](mediaTypes)
 	plan := &requestPlan[In]{
+		validator:      app.validatorSnapshot(),
 		extractor:      extractor,
 		schema:         schema,
 		bindConfig:     app.bindConfigSnapshot(),
@@ -109,8 +111,8 @@ func (p *requestPlan[In]) bindAndValidate(
 		writeBindError(app, w, r, err, labels.extraction)
 		return in, false
 	}
-	if app.validator != nil {
-		if err := app.validator.Struct(pooled.ptr); err != nil {
+	if p.validator != nil {
+		if err := p.validator.Struct(pooled.ptr); err != nil {
 			if vErr, ok := errors.AsType[validator.ValidationErrors](err); ok {
 				handleError(
 					app, w, r,

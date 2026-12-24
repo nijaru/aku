@@ -144,6 +144,12 @@ func (a *App) Use(mw ...func(http.Handler) http.Handler) {
 	a.markDirty()
 }
 
+func (a *App) validatorSnapshot() Validator {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.validator
+}
+
 func (a *App) bindConfigSnapshot() bind.Config {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -545,6 +551,9 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 
 func (a *App) serve(ctx context.Context, listener net.Listener) error {
 	srv := a.server("")
+	a.mu.RLock()
+	shutdownTimeout := a.shutdownTimeout
+	a.mu.RUnlock()
 
 	serveErr := make(chan error, 1)
 	go func() {
@@ -562,14 +571,14 @@ func (a *App) serve(ctx context.Context, listener net.Listener) error {
 	}
 
 	slog.Info("Shutting down server...")
-	if a.shutdownTimeout <= 0 {
+	if shutdownTimeout <= 0 {
 		_ = srv.Close()
 		<-serveErr
 		return nil
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(
-		context.Background(), a.shutdownTimeout,
+		context.Background(), shutdownTimeout,
 	)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -585,6 +594,8 @@ func (a *App) serve(ctx context.Context, listener net.Listener) error {
 }
 
 func (a *App) server(addr string) *http.Server {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	return &http.Server{
 		Addr:              addr,
 		Handler:           a,

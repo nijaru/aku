@@ -45,7 +45,7 @@ func (a *App) handler() (http.Handler, error) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.dirty {
+	if a.dirty || a.liveHandler == nil {
 		if err := a.materializeLocked(); err != nil {
 			return nil, err
 		}
