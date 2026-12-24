@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/go-playground/validator/v10"
-	"github.com/nijaru/aku/internal/bind"
 	openapiapi "github.com/nijaru/aku/openapi"
 )
 
@@ -97,9 +96,6 @@ func WithMaxBodyBytes(max int64) Option {
 // WithStrictJSON rejects unknown JSON object members in typed request bodies.
 func WithStrictJSON() Option {
 	return func(a *App) {
-		if a.bindConfig == nil {
-			a.bindConfig = &bind.Config{}
-		}
 		a.bindConfig.StrictJSON = true
 	}
 }
@@ -108,9 +104,6 @@ func WithStrictJSON() Option {
 // If enabled, requests with unknown query parameters will return a 422 Unprocessable Entity.
 func WithStrictQuery() Option {
 	return func(a *App) {
-		if a.bindConfig == nil {
-			a.bindConfig = &bind.Config{}
-		}
 		a.bindConfig.StrictQuery = true
 	}
 }
@@ -119,9 +112,6 @@ func WithStrictQuery() Option {
 // If enabled, requests with unknown header parameters will return a 422 Unprocessable Entity.
 func WithStrictHeader() Option {
 	return func(a *App) {
-		if a.bindConfig == nil {
-			a.bindConfig = &bind.Config{}
-		}
 		a.bindConfig.StrictHeader = true
 	}
 }

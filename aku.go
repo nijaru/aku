@@ -67,6 +67,7 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -80,10 +81,8 @@ import (
 type App struct {
 	mu                 sync.RWMutex
 	mux                *http.ServeMux
-	registrations      map[string]http.Handler
 	handler            http.Handler
 	middleware         []func(http.Handler) http.Handler
-	routes             []*Route
 	validator          Validator
 	errorHandler       ErrorHandler
 	securitySchemes    map[string]SecurityScheme
@@ -95,7 +94,7 @@ type App struct {
 	readTimeout        time.Duration
 	writeTimeout       time.Duration
 	idleTimeout        time.Duration
-	bindConfig         *bind.Config
+	bindConfig         bind.Config
 	errorObservers     []func(context.Context, error)
 
 	endpoints []endpoint
@@ -109,8 +108,6 @@ var ErrAppFrozen = errors.New("aku: application registration is frozen")
 // New creates a new Aku application.
 func New(opts ...Option) *App {
 	a := &App{
-		mux:                http.NewServeMux(),
-		registrations:      make(map[string]http.Handler),
 		securitySchemes:    make(map[string]SecurityScheme),
 		maxMultipartMemory: 32 << 20, // 32MB default
 		maxBodyBytes:       1 << 20,  // 1MB default for typed JSON bodies
@@ -119,7 +116,6 @@ func New(opts ...Option) *App {
 		readTimeout:        30 * time.Second,
 		writeTimeout:       30 * time.Second,
 		idleTimeout:        120 * time.Second,
-		bindConfig:         &bind.Config{},
 		dirty:              true,
 	}
 
@@ -147,10 +143,7 @@ func (a *App) Use(mw ...func(http.Handler) http.Handler) {
 func (a *App) bindConfigSnapshot() bind.Config {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	config := bind.Config{}
-	if a.bindConfig != nil {
-		config = *a.bindConfig
-	}
+	config := a.bindConfig
 	config.MaxMultipartMemory = a.maxMultipartMemory
 	config.MaxBodyBytes = a.maxBodyBytes
 	return config
@@ -161,7 +154,7 @@ func (a *App) Group(prefix string, mw ...func(http.Handler) http.Handler) *Group
 	return &Group{
 		app:        a,
 		prefix:     prefix,
-		middleware: mw,
+		middleware: slices.Clone(mw),
 	}
 }
 
@@ -203,8 +196,8 @@ func (a *App) registerHandlersLocked(registrations ...handlerRegistration) error
 	}
 
 	preflight := http.NewServeMux()
-	for pattern, handler := range a.registrations {
-		if err := registerMuxHandler(preflight, pattern, handler); err != nil {
+	for _, ep := range a.endpoints {
+		if err := registerMuxHandler(preflight, ep.pattern, ep.handler); err != nil {
 			return err
 		}
 	}
@@ -237,7 +230,6 @@ func (a *App) registerHandlersLocked(registrations ...handlerRegistration) error
 			handler: registration.handler,
 			route:   snapshot,
 		})
-		a.registrations[registration.pattern] = registration.handler
 	}
 	a.markDirty()
 	return nil
