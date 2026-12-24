@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 	"github.com/nijaru/aku"
 	"github.com/nijaru/aku/middleware"
+	"github.com/nijaru/brotli"
 )
 
 func TestCompressionMiddleware(t *testing.T) {

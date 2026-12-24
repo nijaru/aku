@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/andybalholm/brotli"
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/gzhttp"
 	"github.com/nijaru/aku/internal/render"
 	"github.com/nijaru/aku/problem"
+	"github.com/nijaru/brotli"
 	"golang.org/x/time/rate"
 )
 
