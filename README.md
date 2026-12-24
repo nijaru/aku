@@ -19,6 +19,7 @@ import (
 	"net/http"
 
 	"github.com/nijaru/aku"
+	"github.com/nijaru/aku/docs"
 )
 
 type GreetRequest struct {
@@ -54,7 +55,7 @@ func main() {
 	if err := app.OpenAPI("/openapi.json", "My API", "1.0.0"); err != nil {
 		log.Fatal(err)
 	}
-	if err := app.SwaggerUI("/docs", "/openapi.json"); err != nil {
+	if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
 		log.Fatal(err)
 	}
 

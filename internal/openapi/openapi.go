@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nijaru/aku/internal/bind"
 	"github.com/nijaru/aku/internal/contract"
 )
 
@@ -110,24 +109,6 @@ func (d *Document) JSON() ([]byte, error) {
 	return json.MarshalIndent(d, "", "  ")
 }
 
-// Route is the interface required by the generator.
-// This decouples the generator from the main aku package if needed,
-// though we usually pass aku.Route.
-type Route interface {
-	GetMethod() string
-	GetPattern() string
-	GetStatus() int
-	GetSummary() string
-	GetDescription() string
-	GetOperationID() string
-	GetDeprecated() bool
-	GetInternal() bool
-	GetTags() []string
-	GetSchema() *bind.Schema
-	GetOutputType() reflect.Type
-	GetSecurity() []map[string][]string
-}
-
 type generator struct {
 	doc *Document
 }
@@ -149,9 +130,7 @@ func (g *generator) requestBody(
 }
 
 // GenerateOperations projects the immutable registration-time operation
-// descriptors into OpenAPI. Runtime route inference is kept in Generate for
-// compatibility with callers that provide their own Route values; App uses
-// this function so its runtime and documentation paths share the descriptor.
+// descriptors into OpenAPI.
 func GenerateOperations(
 	title, version string,
 	operations []*contract.Operation,

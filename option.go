@@ -16,7 +16,11 @@ type Option func(*App)
 // WithGlobalMiddleware adds global middleware to the application.
 func WithGlobalMiddleware(mw ...func(http.Handler) http.Handler) Option {
 	return func(a *App) {
-		a.middleware = append(a.middleware, mw...)
+		for _, m := range mw {
+			if m != nil {
+				a.middleware = append(a.middleware, m)
+			}
+		}
 	}
 }
 

@@ -136,7 +136,11 @@ func (a *App) Use(mw ...func(http.Handler) http.Handler) {
 	if a.built {
 		panic(ErrAppFrozen)
 	}
-	a.middleware = append(a.middleware, mw...)
+	for _, m := range mw {
+		if m != nil {
+			a.middleware = append(a.middleware, m)
+		}
+	}
 	a.markDirty()
 }
 
@@ -327,7 +331,8 @@ func (a *App) App() *App                                     { return a }
 func (a *App) Prefix() string                                { return "" }
 func (a *App) Middleware() []func(http.Handler) http.Handler { return nil }
 
-// Routes returns the list of registered routes and their metadata.
+// Routes returns the list of documented routes and their metadata.
+// Static files and raw handlers registered with Handle are not included.
 func (a *App) Routes() []*Route {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -503,11 +508,12 @@ func (i *errorInterceptor) Flush() {
 // up to the configured ShutdownTimeout. It is a convenience wrapper around
 // Serve with a signal-derived context.
 func (a *App) Run(addr string) error {
-	if err := a.Build(); err != nil {
-		return err
-	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
+		return err
+	}
+	if err := a.Build(); err != nil {
+		listener.Close()
 		return err
 	}
 	ctx, stop := signal.NotifyContext(

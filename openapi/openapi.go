@@ -16,7 +16,6 @@ type (
 	Header         = internal.Header
 	MediaType      = internal.MediaType
 	Schema         = internal.Schema
-	Route          = internal.Route
 )
 
 // OperationPatch contains additive documentation metadata for a generated

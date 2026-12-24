@@ -236,3 +236,23 @@ func TestServeRejectsNilArguments(t *testing.T) {
 		t.Fatalf("registration after rejected Serve: %v", err)
 	}
 }
+
+func TestRunFailedListenDoesNotFreeze(t *testing.T) {
+	app := New()
+	if err := app.Run("127.0.0.1:99999"); err == nil {
+		t.Fatal("expected listen error")
+	}
+	if err := app.HandleHTTP(http.MethodGet, "/ok", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})); err != nil {
+		t.Fatalf("registration after failed Run should not freeze: %v", err)
+	}
+}
+
+func TestNilGlobalMiddlewareSkipped(t *testing.T) {
+	app := New(WithGlobalMiddleware(nil, func(next http.Handler) http.Handler { return next }))
+	app.Use(nil)
+	if err := app.Build(); err != nil {
+		t.Fatalf("Build with nil middleware should succeed: %v", err)
+	}
+}
