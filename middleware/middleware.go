@@ -272,7 +272,10 @@ func Compress(next http.Handler) http.Handler {
 				writer:         bw,
 			}
 			defer func() {
-				if cw.wrote && cw.Header().Get("Content-Encoding") == "br" {
+				if !cw.decided && cw.statusSet {
+					cw.decideUncompressed()
+				}
+				if cw.compressed {
 					bw.Close()
 				}
 				brotliPool.Put(bw)
@@ -287,50 +290,119 @@ func Compress(next http.Handler) http.Handler {
 	})
 }
 
+// minBrotliSize matches gzhttp's default minimum: responses smaller than
+// this are written uncompressed, since Brotli's overhead can exceed the
+// savings and CPU cost is wasted on trivial bodies.
+const minBrotliSize = 1024
+
 type brotliResponseWriter struct {
 	http.ResponseWriter
-	writer *brotli.Writer
-	wrote  bool
+	writer     *brotli.Writer
+	buf        []byte
+	status     int
+	statusSet  bool
+	decided    bool
+	compressed bool
+}
+
+// tryDecide commits the response when the decision can be made without
+// waiting for more body: an empty-body status, a pre-set Content-Encoding,
+// or a known Content-Length. It reports whether the decision was made.
+func (w *brotliResponseWriter) tryDecide() bool {
+	if w.decided || !w.statusSet {
+		return false
+	}
+	if w.status == http.StatusNoContent || w.status == http.StatusNotModified {
+		w.decideUncompressed()
+		return true
+	}
+	if w.Header().Get("Content-Encoding") != "" {
+		w.decideUncompressed()
+		return true
+	}
+	if cl := w.Header().Get("Content-Length"); cl != "" {
+		if n, err := strconv.Atoi(cl); err == nil {
+			if n >= minBrotliSize && isCompressible(w.Header().Get("Content-Type")) {
+				w.decideCompress()
+			} else {
+				w.decideUncompressed()
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (w *brotliResponseWriter) decideCompress() {
+	w.Header().Set("Content-Encoding", "br")
+	addVary(w.Header(), "Accept-Encoding")
+	w.ResponseWriter.WriteHeader(w.status)
+	if len(w.buf) > 0 {
+		_, _ = w.writer.Write(w.buf)
+	}
+	w.buf = nil
+	w.decided = true
+	w.compressed = true
+}
+
+func (w *brotliResponseWriter) decideUncompressed() {
+	w.ResponseWriter.WriteHeader(w.status)
+	if len(w.buf) > 0 {
+		_, _ = w.ResponseWriter.Write(w.buf)
+	}
+	w.buf = nil
+	w.decided = true
 }
 
 func (w *brotliResponseWriter) WriteHeader(status int) {
-	if w.wrote {
+	if w.statusSet {
 		return
 	}
-	w.wrote = true
-
-	ct := w.Header().Get("Content-Type")
-	if status != http.StatusNoContent && status != http.StatusNotModified &&
-		w.Header().Get("Content-Encoding") == "" &&
-		w.Header().Get("Content-Length") == "" && isCompressible(ct) {
-		w.Header().Set("Content-Encoding", "br")
-		addVary(w.Header(), "Accept-Encoding")
+	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
 		w.ResponseWriter.WriteHeader(status)
-	} else {
-		w.ResponseWriter.WriteHeader(status)
+		return
 	}
+	w.statusSet = true
+	w.status = status
+	w.tryDecide()
 }
 
 func (w *brotliResponseWriter) Write(b []byte) (int, error) {
-	if !w.wrote {
-		// Try to detect content type if not set
+	if !w.statusSet {
 		if w.Header().Get("Content-Type") == "" {
 			w.Header().Set("Content-Type", http.DetectContentType(b))
 		}
 		w.WriteHeader(http.StatusOK)
 	}
-
-	if w.Header().Get("Content-Encoding") == "br" {
+	if !w.decided {
+		w.tryDecide()
+		if !w.decided {
+			w.buf = append(w.buf, b...)
+			if len(w.buf) < minBrotliSize {
+				return len(b), nil
+			}
+			if isCompressible(w.Header().Get("Content-Type")) {
+				w.decideCompress()
+			} else {
+				w.decideUncompressed()
+			}
+			return len(b), nil
+		}
+	}
+	if w.compressed {
 		return w.writer.Write(b)
 	}
 	return w.ResponseWriter.Write(b)
 }
 
 func (w *brotliResponseWriter) Flush() {
-	if !w.wrote {
+	if !w.statusSet {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.Header().Get("Content-Encoding") == "br" {
+	if !w.decided {
+		w.decideUncompressed()
+	}
+	if w.compressed {
 		_ = w.writer.Flush()
 	}
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
@@ -339,6 +411,12 @@ func (w *brotliResponseWriter) Flush() {
 }
 
 func (w *brotliResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if !w.statusSet {
+		w.WriteHeader(http.StatusOK)
+	}
+	if !w.decided {
+		w.decideUncompressed()
+	}
 	h, ok := w.ResponseWriter.(http.Hijacker)
 	if !ok {
 		return nil, nil, http.ErrNotSupported

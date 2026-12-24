@@ -179,6 +179,26 @@ func TestCompressionMiddleware(t *testing.T) {
 		}
 	})
 
+	t.Run("SmallResponseNotCompressed", func(t *testing.T) {
+		// Below the minimum size, Brotli overhead exceeds the savings.
+		aku.Get(app, "/small", func(ctx context.Context, in In) (Out, error) {
+			return Out{Message: "ok"}, nil
+		})
+
+		req := httptest.NewRequest("GET", "/small", nil)
+		req.Header.Set("Accept-Encoding", "br")
+		rec := httptest.NewRecorder()
+
+		app.ServeHTTP(rec, req)
+
+		if rec.Header().Get("Content-Encoding") != "" {
+			t.Errorf("expected no Content-Encoding for small response, got %s", rec.Header().Get("Content-Encoding"))
+		}
+		if rec.Body.String() != "{\"message\":\"ok\"}\n" {
+			t.Errorf("expected plaintext small response, got %q", rec.Body.String())
+		}
+	})
+
 	t.Run("NonCompressibleType", func(t *testing.T) {
 		// Register a route that returns an image (mocked)
 		aku.Get(app, "/image", func(ctx context.Context, in In) (aku.Stream, error) {
