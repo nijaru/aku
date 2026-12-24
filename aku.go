@@ -38,7 +38,7 @@
 //	    if err := app.OpenAPI("/openapi.json", "My API", "1.0.0"); err != nil {
 //	        log.Fatal(err)
 //	    }
-//	    if err := app.SwaggerUI("/docs", "/openapi.json"); err != nil {
+//	    if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
 //	        log.Fatal(err)
 //	    }
 //	    log.Fatal(app.Run(":8080"))
@@ -88,16 +88,19 @@ type App struct {
 	errorHandler       ErrorHandler
 	securitySchemes    map[string]SecurityScheme
 	openapiVersion     uint64
-	MaxMultipartMemory int64
-	MaxBodyBytes       int64
-	ShutdownTimeout    time.Duration
-	ReadHeaderTimeout  time.Duration
-	ReadTimeout        time.Duration
-	WriteTimeout       time.Duration
-	IdleTimeout        time.Duration
+	maxMultipartMemory int64
+	maxBodyBytes       int64
+	shutdownTimeout    time.Duration
+	readHeaderTimeout  time.Duration
+	readTimeout        time.Duration
+	writeTimeout       time.Duration
+	idleTimeout        time.Duration
 	bindConfig         *bind.Config
 	errorObservers     []func(context.Context, error)
-	serving            bool
+
+	endpoints []endpoint
+	built     bool
+	dirty     bool
 }
 
 // ErrAppFrozen is returned when a route is registered after serving starts.
@@ -109,23 +112,23 @@ func New(opts ...Option) *App {
 		mux:                http.NewServeMux(),
 		registrations:      make(map[string]http.Handler),
 		securitySchemes:    make(map[string]SecurityScheme),
-		MaxMultipartMemory: 32 << 20, // 32MB default
-		MaxBodyBytes:       1 << 20,  // 1MB default for typed JSON bodies
-		ShutdownTimeout:    30 * time.Second,
-		ReadHeaderTimeout:  5 * time.Second,
-		ReadTimeout:        30 * time.Second,
-		WriteTimeout:       30 * time.Second,
-		IdleTimeout:        120 * time.Second,
+		maxMultipartMemory: 32 << 20, // 32MB default
+		maxBodyBytes:       1 << 20,  // 1MB default for typed JSON bodies
+		shutdownTimeout:    30 * time.Second,
+		readHeaderTimeout:  5 * time.Second,
+		readTimeout:        30 * time.Second,
+		writeTimeout:       30 * time.Second,
+		idleTimeout:        120 * time.Second,
 		bindConfig:         &bind.Config{},
+		dirty:              true,
 	}
 
 	for _, opt := range opts {
 		opt(a)
 	}
 
-	a.bindConfig.MaxMultipartMemory = a.MaxMultipartMemory
-	a.bindConfig.MaxBodyBytes = a.MaxBodyBytes
-	a.refreshHandler()
+	a.bindConfig.MaxMultipartMemory = a.maxMultipartMemory
+	a.bindConfig.MaxBodyBytes = a.maxBodyBytes
 
 	return a
 }
@@ -134,11 +137,11 @@ func New(opts ...Option) *App {
 func (a *App) Use(mw ...func(http.Handler) http.Handler) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.serving {
+	if a.built {
 		panic(ErrAppFrozen)
 	}
 	a.middleware = append(a.middleware, mw...)
-	a.refreshHandler()
+	a.markDirty()
 }
 
 func (a *App) bindConfigSnapshot() bind.Config {
@@ -148,13 +151,9 @@ func (a *App) bindConfigSnapshot() bind.Config {
 	if a.bindConfig != nil {
 		config = *a.bindConfig
 	}
-	config.MaxMultipartMemory = a.MaxMultipartMemory
-	config.MaxBodyBytes = a.MaxBodyBytes
+	config.MaxMultipartMemory = a.maxMultipartMemory
+	config.MaxBodyBytes = a.maxBodyBytes
 	return config
-}
-
-func (a *App) refreshHandler() {
-	a.handler = wrapHandler(a.mux, a.middleware)
 }
 
 // Group creates a new route group with the given prefix and middleware.
@@ -171,26 +170,11 @@ func (a *App) Group(prefix string, mw ...func(http.Handler) http.Handler) *Group
 func (a *App) Handle(method, pattern string, handler http.Handler, route *Route) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.registerHandlersLocked(handlerRegistration{
+	return a.registerHandlersLocked(handlerRegistration{
 		pattern: method + " " + pattern,
 		handler: handler,
-	}); err != nil {
-		return err
-	}
-	if route != nil {
-		snapshot := cloneRoute(route)
-		if snapshot.Schema != nil {
-			for _, auth := range snapshot.Schema.Auth {
-				a.securitySchemes[auth.Name] = SecurityScheme{
-					Type: auth.Type, Description: auth.Description, Scheme: auth.Scheme,
-					BearerFormat: auth.BearerFmt, In: auth.In, Name: auth.ParamName,
-				}
-			}
-		}
-		a.routes = append(a.routes, snapshot)
-		a.openapiVersion++
-	}
-	return nil
+		route:   route,
+	})
 }
 
 func (a *App) registerHandler(pattern string, handler http.Handler) error {
@@ -202,30 +186,20 @@ func (a *App) registerHandler(pattern string, handler http.Handler) error {
 type handlerRegistration struct {
 	pattern string
 	handler http.Handler
+	route   *Route
 }
 
-// registerHandlersLocked validates all new patterns against the current mux
-// before mutating it. Static routes need two patterns (the exact-prefix
-// redirect and the trailing-slash subtree), so treating registration as a
-// batch prevents a failed second pattern from leaving a partial route behind.
+// registerHandlersLocked validates all new patterns against the existing
+// registrations before recording them, so a batch (for example, a static
+// route's redirect and subtree patterns) never leaves a partial route
+// behind. Registration only appends to the endpoint table; the live mux is
+// materialized once by Build.
 func (a *App) registerHandlersLocked(registrations ...handlerRegistration) error {
 	if len(registrations) == 0 {
 		return nil
 	}
-	if a.serving {
+	if a.built {
 		return ErrAppFrozen
-	}
-	if len(registrations) == 1 {
-		registration := registrations[0]
-		if err := registerMuxHandler(
-			a.mux,
-			registration.pattern,
-			registration.handler,
-		); err != nil {
-			return err
-		}
-		a.registrations[registration.pattern] = registration.handler
-		return nil
 	}
 
 	preflight := http.NewServeMux()
@@ -245,9 +219,27 @@ func (a *App) registerHandlersLocked(registrations ...handlerRegistration) error
 	}
 
 	for _, registration := range registrations {
-		a.mux.Handle(registration.pattern, registration.handler)
+		var snapshot *Route
+		if registration.route != nil {
+			snapshot = cloneRoute(registration.route)
+			if snapshot.Schema != nil {
+				for _, auth := range snapshot.Schema.Auth {
+					a.securitySchemes[auth.Name] = SecurityScheme{
+						Type: auth.Type, Description: auth.Description, Scheme: auth.Scheme,
+						BearerFormat: auth.BearerFmt, In: auth.In, Name: auth.ParamName,
+					}
+				}
+			}
+			a.openapiVersion++
+		}
+		a.endpoints = append(a.endpoints, endpoint{
+			pattern: registration.pattern,
+			handler: registration.handler,
+			route:   snapshot,
+		})
 		a.registrations[registration.pattern] = registration.handler
 	}
+	a.markDirty()
 	return nil
 }
 
@@ -347,21 +339,14 @@ func (a *App) Middleware() []func(http.Handler) http.Handler { return nil }
 func (a *App) Routes() []*Route {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.routes == nil {
-		return nil
-	}
-	routes := make([]*Route, len(a.routes))
-	for i, route := range a.routes {
-		routes[i] = cloneRoute(route)
-	}
-	return routes
+	return a.routeSnapshots()
 }
 
 // AddSecurityScheme adds a security scheme to the application.
 func (a *App) AddSecurityScheme(name string, scheme SecurityScheme) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.serving {
+	if a.built {
 		panic(ErrAppFrozen)
 	}
 	a.securitySchemes[name] = scheme
@@ -373,7 +358,7 @@ func (a *App) AddSecurityScheme(name string, scheme SecurityScheme) {
 func (a *App) AddErrorObserver(observer func(context.Context, error)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.serving {
+	if a.built {
 		panic(ErrAppFrozen)
 	}
 	a.errorObservers = append(a.errorObservers, observer)
@@ -400,12 +385,16 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		errorInterceptorPool.Put(iw)
 	}()
 
-	a.mu.RLock()
-	finalHandler := a.handler
-	a.mu.RUnlock()
-	if finalHandler == nil {
-		finalHandler = a.mux
+	a.mu.Lock()
+	if a.dirty {
+		if err := a.materializeLocked(); err != nil {
+			a.mu.Unlock()
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
 	}
+	finalHandler := a.handler
+	a.mu.Unlock()
 
 	finalHandler.ServeHTTP(iw, r)
 
@@ -527,7 +516,9 @@ func (i *errorInterceptor) Flush() {
 // up to the configured ShutdownTimeout. It is a convenience wrapper around
 // Serve with a signal-derived context.
 func (a *App) Run(addr string) error {
-	a.freeze()
+	if err := a.Build(); err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -553,7 +544,9 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 	if listener == nil {
 		return errors.New("aku: Serve requires a non-nil listener")
 	}
-	a.freeze()
+	if err := a.Build(); err != nil {
+		return err
+	}
 	return a.serve(ctx, listener)
 }
 
@@ -576,14 +569,14 @@ func (a *App) serve(ctx context.Context, listener net.Listener) error {
 	}
 
 	slog.Info("Shutting down server...")
-	if a.ShutdownTimeout <= 0 {
+	if a.shutdownTimeout <= 0 {
 		_ = srv.Close()
 		<-serveErr
 		return nil
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(
-		context.Background(), a.ShutdownTimeout,
+		context.Background(), a.shutdownTimeout,
 	)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -598,19 +591,13 @@ func (a *App) serve(ctx context.Context, listener net.Listener) error {
 	return nil
 }
 
-func (a *App) freeze() {
-	a.mu.Lock()
-	a.serving = true
-	a.mu.Unlock()
-}
-
 func (a *App) server(addr string) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           a,
-		ReadHeaderTimeout: a.ReadHeaderTimeout,
-		ReadTimeout:       a.ReadTimeout,
-		WriteTimeout:      a.WriteTimeout,
-		IdleTimeout:       a.IdleTimeout,
+		ReadHeaderTimeout: a.readHeaderTimeout,
+		ReadTimeout:       a.readTimeout,
+		WriteTimeout:      a.writeTimeout,
+		IdleTimeout:       a.idleTimeout,
 	}
 }

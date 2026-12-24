@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nijaru/aku/docs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -219,10 +220,10 @@ func TestRegistrationMethodsReturnErrors(t *testing.T) {
 	if err := app.OpenAPI("/openapi.json", "API", "1.0.0"); err == nil {
 		t.Fatal("expected duplicate OpenAPI registration to return an error")
 	}
-	if err := app.SwaggerUI("/docs", "/openapi.json"); err != nil {
+	if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
 		t.Fatalf("unexpected Swagger UI registration error: %v", err)
 	}
-	if err := app.RedocUI("/redoc", "/openapi.json"); err != nil {
+	if err := docs.RedocUI(app, "/redoc", "/openapi.json"); err != nil {
 		t.Fatalf("unexpected Redoc registration error: %v", err)
 	}
 	if err := app.StaticFS("/assets", nil); err == nil {

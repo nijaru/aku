@@ -10,7 +10,9 @@ import (
 
 func TestRunFreezesRegistration(t *testing.T) {
 	app := New()
-	app.freeze()
+	if err := app.Build(); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
 
 	if err := Get(app, "/late", func(context.Context, struct{}) (struct{}, error) {
 		return struct{}{}, nil

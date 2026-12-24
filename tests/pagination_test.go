@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/test"
 	"github.com/nijaru/aku/pagination"
+	"github.com/nijaru/aku/test"
 )
 
 type pageInput struct {

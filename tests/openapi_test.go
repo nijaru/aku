@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/nijaru/aku/docs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -163,11 +164,10 @@ func TestOpenAPI_DocumentsConcreteReaderOutputsAsBinary(t *testing.T) {
 }
 
 func TestOpenAPI_UIEscapesSpecURL(t *testing.T) {
-	app := aku.New()
 	specURL := `/openapi.json";alert(1);//`
 
 	rec := httptest.NewRecorder()
-	app.SwaggerUIHandler(specURL).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/docs", nil))
+	docs.SwaggerUIHandler(specURL).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/docs", nil))
 
 	if strings.Contains(rec.Body.String(), specURL) {
 		t.Fatal("Swagger UI rendered an unescaped spec URL")
@@ -186,7 +186,7 @@ func TestOpenAPI_UIEscapesSpecURL(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	app.RedocUIHandler(`/openapi.json" onload="alert(1)`).ServeHTTP(
+	docs.RedocUIHandler(`/openapi.json" onload="alert(1)`).ServeHTTP(
 		rec,
 		httptest.NewRequest(http.MethodGet, "/redoc", nil),
 	)

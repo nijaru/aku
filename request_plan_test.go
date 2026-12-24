@@ -136,8 +136,7 @@ func TestRequestPlanUnsupportedMediaTypeIs415(t *testing.T) {
 }
 
 func TestRequestPlanMaxBytesIs413(t *testing.T) {
-	app := New()
-	app.MaxBodyBytes = 8
+	app := New(WithMaxBodyBytes(8))
 	plan := newRequestPlan[requestPlanBodyInput](app, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"toolong"}`))

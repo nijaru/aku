@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/test"
 	"github.com/nijaru/aku/middleware"
+	"github.com/nijaru/aku/test"
 )
 
 func TestMiddleware_Limit(t *testing.T) {

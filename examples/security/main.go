@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/nijaru/aku/docs"
 	"log"
 	"net/http"
 
@@ -44,7 +45,7 @@ func main() {
 	if err := app.OpenAPI("/openapi.json", "Secure API", "1.0.0"); err != nil {
 		log.Fatal(err)
 	}
-	if err := app.SwaggerUI("/docs", "/openapi.json"); err != nil {
+	if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
 		log.Fatal(err)
 	}
 

@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/test"
 	"github.com/nijaru/aku/middleware/otelaku"
 	"github.com/nijaru/aku/problem"
+	"github.com/nijaru/aku/test"
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )

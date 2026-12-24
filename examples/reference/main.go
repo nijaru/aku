@@ -6,6 +6,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"github.com/nijaru/aku/docs"
 	"io/fs"
 	"log"
 	"mime/multipart"
@@ -200,10 +201,10 @@ func newApp() (*aku.App, error) {
 	if err := app.OpenAPI("/openapi.json", "Aku Reference API", "1.0.0"); err != nil {
 		return nil, err
 	}
-	if err := app.SwaggerUI("/docs", "/openapi.json"); err != nil {
+	if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
 		return nil, err
 	}
-	if err := app.RedocUI("/redoc", "/openapi.json"); err != nil {
+	if err := docs.RedocUI(app, "/redoc", "/openapi.json"); err != nil {
 		return nil, err
 	}
 	return app, nil

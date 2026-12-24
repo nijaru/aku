@@ -78,7 +78,6 @@ func TestTypedBodyRequiredness(t *testing.T) {
 func TestTypedBodyRejectsOversizedRequest(t *testing.T) {
 	app := root.New(root.WithMaxBodyBytes(8))
 	registerJSONRoute(t, app)
-	app.MaxBodyBytes = 1 << 20
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/body", strings.NewReader(`{"name":"too large"}`))
 	req.Header.Set("Content-Type", "application/json")

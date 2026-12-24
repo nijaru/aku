@@ -18,7 +18,6 @@ type Option func(*App)
 func WithGlobalMiddleware(mw ...func(http.Handler) http.Handler) Option {
 	return func(a *App) {
 		a.middleware = append(a.middleware, mw...)
-		a.refreshHandler()
 	}
 }
 
@@ -53,7 +52,7 @@ func WithErrorHandler(h ErrorHandler) Option {
 // WithShutdownTimeout sets the timeout for graceful shutdown.
 func WithShutdownTimeout(d time.Duration) Option {
 	return func(a *App) {
-		a.ShutdownTimeout = d
+		a.shutdownTimeout = d
 	}
 }
 
@@ -72,17 +71,17 @@ type ServerTimeouts struct {
 // WithServerTimeouts sets the HTTP server timeouts used by App.Run.
 func WithServerTimeouts(t ServerTimeouts) Option {
 	return func(a *App) {
-		a.ReadHeaderTimeout = t.ReadHeader
-		a.ReadTimeout = t.Read
-		a.WriteTimeout = t.Write
-		a.IdleTimeout = t.Idle
+		a.readHeaderTimeout = t.ReadHeader
+		a.readTimeout = t.Read
+		a.writeTimeout = t.Write
+		a.idleTimeout = t.Idle
 	}
 }
 
 // WithMaxMultipartMemory sets the maximum memory to use for multipart forms.
 func WithMaxMultipartMemory(max int64) Option {
 	return func(a *App) {
-		a.MaxMultipartMemory = max
+		a.maxMultipartMemory = max
 	}
 }
 
@@ -91,7 +90,7 @@ func WithMaxMultipartMemory(max int64) Option {
 // separate limit to all handlers.
 func WithMaxBodyBytes(max int64) Option {
 	return func(a *App) {
-		a.MaxBodyBytes = max
+		a.maxBodyBytes = max
 	}
 }
 
