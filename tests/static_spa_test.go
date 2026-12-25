@@ -12,8 +12,6 @@ import (
 )
 
 func TestStaticSPA(t *testing.T) {
-	app := aku.New()
-
 	spaDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(spaDir, "style.css"), []byte("css\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -22,7 +20,7 @@ func TestStaticSPA(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app.Static("/app/", spaDir, aku.WithSPA())
+	app := mustBuild(t, aku.Config{}, aku.Static("/app/", spaDir, aku.WithSPA()))
 
 	t.Run("Serves existing file", func(t *testing.T) {
 		test.Test(t, app).

@@ -17,10 +17,13 @@ func TestStrictQuery(t *testing.T) {
 		}
 	}
 
-	app := aku.New(aku.WithStrictQuery())
-	aku.Get(app, "/test", func(ctx context.Context, in In) (any, error) {
-		return map[string]string{"name": in.Query.Name}, nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{StrictQuery: true},
+		aku.Get("/test", func(ctx context.Context, in In) (any, error) {
+			return map[string]string{"name": in.Query.Name}, nil
+		}),
+	)
 
 	t.Run("Valid", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/test?name=foo", nil)
@@ -42,10 +45,13 @@ func TestStrictQuery(t *testing.T) {
 }
 
 func TestStrictQueryAppliesWithoutQuerySection(t *testing.T) {
-	app := aku.New(aku.WithStrictQuery())
-	aku.Get(app, "/test", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{StrictQuery: true},
+		aku.Get("/test", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/test?unexpected=value", nil)
 	rr := httptest.NewRecorder()
@@ -62,10 +68,13 @@ func TestStrictHeader(t *testing.T) {
 		}
 	}
 
-	app := aku.New(aku.WithStrictHeader())
-	aku.Get(app, "/test", func(ctx context.Context, in In) (any, error) {
-		return map[string]string{"key": in.Header.ApiKey}, nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{StrictHeader: true},
+		aku.Get("/test", func(ctx context.Context, in In) (any, error) {
+			return map[string]string{"key": in.Header.ApiKey}, nil
+		}),
+	)
 
 	t.Run("Valid", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/test", nil)
@@ -119,10 +128,13 @@ func TestStrictHeaderAllowsTypedBearerAuth(t *testing.T) {
 		}
 	}
 
-	app := aku.New(aku.WithStrictHeader())
-	aku.Get(app, "/test", func(ctx context.Context, in In) (string, error) {
-		return string(in.Auth.Token), nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{StrictHeader: true},
+		aku.Get("/test", func(ctx context.Context, in In) (string, error) {
+			return string(in.Auth.Token), nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	req.Header.Set("Authorization", "Bearer token")
@@ -140,13 +152,16 @@ func TestStrictHeaderAllowsTypedBearerAuth(t *testing.T) {
 }
 
 func TestStrictHeaderAllowsMiddlewareAuthAndCookies(t *testing.T) {
-	app := aku.New(aku.WithStrictHeader())
-	app.Use(auth.RequireBearer())
-	if err := aku.Get(app, "/test", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	app := mustBuild(
+		t,
+		aku.Config{StrictHeader: true},
+		aku.With(
+			auth.RequireBearer(),
+			aku.Get("/test", func(ctx context.Context, in struct{}) (string, error) {
+				return "ok", nil
+			}),
+		),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	req.Header.Set("Authorization", "Bearer token")
@@ -169,10 +184,13 @@ func TestStrictQueryAllowsAPIKeyAuth(t *testing.T) {
 		}
 	}
 
-	app := aku.New(aku.WithStrictQuery())
-	aku.Get(app, "/test", func(ctx context.Context, in In) (string, error) {
-		return string(in.Auth.Key), nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{StrictQuery: true},
+		aku.Get("/test", func(ctx context.Context, in In) (string, error) {
+			return string(in.Auth.Key), nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/test?api_key=secret", nil)
 	rr := httptest.NewRecorder()

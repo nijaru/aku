@@ -14,13 +14,15 @@ import (
 )
 
 func TestMiddleware_Limit(t *testing.T) {
-	app := aku.New()
 	// Allow 1 request per second, with burst of 1
-	app.Use(middleware.Limit(1, 1))
+	wrap := middleware.Limit(1, 1)
 
-	aku.Get(app, "/limited", func(ctx context.Context, _ struct{}) (string, error) {
-		return "ok", nil
-	})
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/limited", func(ctx context.Context, _ struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	t.Run("Allow first request", func(t *testing.T) {
 		test.Test(t, app).
@@ -42,17 +44,19 @@ type limitedBodyInput struct {
 }
 
 func TestBodySizeLimit_UnknownLengthReturns413(t *testing.T) {
-	app := aku.New(aku.WithGlobalMiddleware(middleware.BodySizeLimit(middleware.BodySizeLimitConfig{
+	wrap := middleware.BodySizeLimit(middleware.BodySizeLimitConfig{
 		MaxBodyBytes: 8,
-	})))
+	})
 
-	aku.Post(
-		app,
-		"/limited-body",
-		func(ctx context.Context, in limitedBodyInput) (map[string]string, error) {
-			return map[string]string{"message": in.Body.Message}, nil
-		},
+	api := mustBuild(t, aku.Config{},
+		aku.Post(
+			"/limited-body",
+			func(ctx context.Context, in limitedBodyInput) (map[string]string, error) {
+				return map[string]string{"message": in.Body.Message}, nil
+			},
+		),
 	)
+	app := wrap(api)
 
 	req := httptest.NewRequest(
 		http.MethodPost,

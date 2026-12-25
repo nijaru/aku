@@ -1,318 +1,132 @@
 # Aku
 
-Aku is a Go HTTP framework for typed APIs. Register a handler with Go request
-and response types. Aku compiles the binding and response plans once, then
-uses the same route metadata for introspection and OpenAPI.
+Aku compiles typed Go handlers into an `http.Handler` and an OpenAPI 3.0 description. It uses `net/http` for routing, middleware and transport, and `encoding/json` for JSON.
 
-An app is an `http.Handler` backed by `http.ServeMux`. Mix typed routes with
-standard handlers and middleware. Use ordinary Go code for application state,
-storage, and background work.
-
-## Quick Start
+## Quick start
 
 ```go
 package main
 
 import (
-	"context"
-	"log"
-	"net/http"
+    "context"
+    "log"
+    "net/http"
+    "time"
 
-	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/docs"
+    "github.com/nijaru/aku"
+    "github.com/nijaru/aku/docs"
 )
 
-type GreetRequest struct {
-	Path struct {
-		Name string `path:"name"`
-	}
-	Query struct {
-		Shout bool `query:"shout"`
-	}
+type Greeting struct {
+    Name string `path:"name"`
+    Language *string `query:"lang"`
 }
 
-type GreetResponse struct {
-	Message string `json:"message"`
+type Message struct {
+    Text string `json:"text"`
 }
 
-func Greet(ctx context.Context, in GreetRequest) (GreetResponse, error) {
-	msg := "Hello, " + in.Path.Name
-	if in.Query.Shout {
-		msg += "!"
-	}
-	return GreetResponse{Message: msg}, nil
+func greet(_ context.Context, in Greeting) (Message, error) {
+    prefix := "Hello, "
+    if in.Language != nil && *in.Language == "es" {
+        prefix = "Hola, "
+    }
+    return Message{Text: prefix + in.Name}, nil
 }
 
 func main() {
-	app := aku.New()
-
-	// Register a route
-	if err := aku.Get(app, "/greet/{name}", Greet); err != nil {
-		log.Fatal(err)
-	}
-
-	// Serve OpenAPI UI at /docs
-	if err := app.OpenAPI("/openapi.json", "My API", "1.0.0"); err != nil {
-		log.Fatal(err)
-	}
-	if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
-		log.Fatal(err)
-	}
-
-	log.Println("Serving on :8080")
-	log.Fatal(http.ListenAndServe(":8080", app))
+    api, err := aku.Build(aku.Config{},
+        aku.Get("/greet/{name}", greet, aku.WithSummary("Greet a visitor")),
+    )
+    if err != nil {
+        log.Fatal(err)
+    }
+    root := http.NewServeMux()
+    root.Handle("/", api)
+    root.Handle("GET /openapi.json", api.OpenAPIHandler("Greetings", "1.0"))
+    root.Handle("GET /docs", docs.SwaggerUIHandler("/openapi.json"))
+    srv := &http.Server{Addr: ":8080", Handler: root, ReadHeaderTimeout: 5 * time.Second}
+    log.Fatal(srv.ListenAndServe())
 }
 ```
+
+Run `go run ./examples/reference` for typed JSON, multipart upload, webhook input, health probes, an embedded SPA and generated documentation.
+
+## Composition and migration
+
+`aku.Build(config, routes...)` replaces `aku.New` and incremental registration. It validates declarations, compiles binding and rendering plans, and installs the routes in a private `http.ServeMux`. A conflict or invalid declaration returns an error and no API. A completed `*aku.API` is safe to serve concurrently. To change the table, build another API and replace the handler in your application.
+
+```go
+func routes(service *Service) aku.Route {
+    return aku.Group("/items",
+        aku.Get("/{id}", service.Get),
+        aku.With(requireAdmin,
+            aku.Post("/", service.Create, aku.WithStatus(http.StatusCreated)),
+        ),
+    )
+}
+```
+
+- `aku.Group` concatenates path prefixes. `aku.With` applies standard middleware to each child at build time. `aku.WithMiddleware` applies it to one route. Wrap the completed API for global middleware, including unmatched requests: `middleware.Recover(middleware.Logger(api))`.
+- `aku.Handle("GET /health", checks.Liveness())` replaces `app.HandleHTTP` and accepts standard handlers. Use `aku.StaticFS("/web", fs, aku.WithSPA())` for static assets with index fallback.
+- `api.Routes()` returns detached operation metadata. `api.OpenAPIDocument(title, version)` generates a document. `api.OpenAPIHandler` serializes it once. Mount it and `docs.SwaggerUIHandler` or `docs.RedocUIHandler` outside the API as shown above.
+- `aku.WithOpenAPIPatch` augments generated documentation. `aku.WithOpenAPIOperation` replaces it. Neither changes runtime behavior. Use `aku.WithInternal()` to omit a route from the spec.
+- `App.Run` and `App.Serve` are gone. Configure timeouts on your `http.Server`. For cancellation and graceful shutdown, use `serverutil.Serve(ctx, srv, listener, 30*time.Second)`. A drain timeout forces closure and returns an error. The application owns signals and hijacked connections, including WebSocket shutdown.
+
+## Requests
+
+```go
+type CreateProduct struct {
+    Category string `path:"category"`
+    Preview *bool `query:"preview"`
+    Token string `auth:"bearer"`
+    Session *string `cookie:"session"`
+    Trace *string `header:"X-Trace"`
+    Product struct {
+        Name string `json:"name" validate:"required"`
+        Price float64 `json:"price" validate:"gt=0"`
+    } `body:""`
+}
+```
+
+Use pointers for optional parameters or `aku:"optional"` to accept a missing value as the zero value. Named `Path`, `Query`, `Header`, `Cookie`, `Auth`, `Ctx`, `Form` and `Body` sections are also supported. A request cannot declare both form and JSON bodies.
+
+`aku.Config{Validator: aku.NewValidator()}` enables go-playground validation with wire names in error messages. Configure custom rules before building. `Validate() error` hooks run independently. `StrictJSON`, `StrictQuery` and `StrictHeader` reject unknown input in their respective sources.
+
+Typed JSON bodies default to 1 MiB. Set `Config.MaxBodyBytes` to change the limit, or use a negative value to disable it. `MaxMultipartMemory` controls multipart memory, not total upload size. Wrap the handler with `middleware.BodySizeLimit` for an overall limit. JSON accepts `application/json` and `+json` media types. `WithJSONRequestMediaTypes` declares additional concrete types.
+
+Credential extraction does **not** verify identity or grant authorization. Applications own verification, sessions and access policy. Browser applications can opt into `middleware.CSRF`.
+
+## Responses and errors
+
+Plain outputs are JSON. `aku.Response[T]` adds status and headers to a typed body:
+
+```go
+return aku.Response[Product]{
+    Status: http.StatusCreated,
+    Header: http.Header{"Location": {"/products/42"}},
+    Body: product,
+}, nil
+```
+
+Zero status uses the route default. Use tagged `status`, `header`, `cookie` and `body` fields when the individual response headers should appear in generated documentation. `WithResponseMediaType` changes the content type, not the serializer.
+
+Other representations include `aku.Text`, `aku.HTML`, `aku.Bytes`, `aku.NoContent`, `aku.Redirect`, `aku.FileResponse`, `aku.Stream` and `aku.SSE`. File responses use `http.ServeContent`. Reader responses close `io.ReadCloser` values after copying. `SSE.Send` produces events synchronously; return the first emit error and honor cancellation. `aku.Events(ch)` adapts an existing event channel. See [streaming](examples/streaming/main.go).
+
+Typed endpoint failures use RFC 9457 problems. `Config.MapError` maps domain errors to `*problem.Details`; nil keeps the default mapping. `Config.ObserveError` receives the original handler error. After commitment, write failures are observed rather than replaced with another response. Unmatched paths and methods use native `ServeMux` 404 and 405 responses. Raw handlers own their responses.
+
+Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional Brotli, Zstandard or gzip compression. Responses below 1024 bytes, partial content and early flushes bypass compression.
 
 ## Development
 
-Aku targets the latest stable Go toolchain. The module currently requires Go
-1.26.12 so the framework can use current standard-library APIs and runtime
-improvements. Some underlying HTTP semantics come from Go 1.22-era `ServeMux`,
-but older toolchains are not a supported build target.
+Requires Go 1.26.12 or later. This branch temporarily uses a sibling checkout of `github.com/nijaru/brotli` at `../brotli` through a local `go.mod` replacement. A standalone checkout needs that dependency before building.
 
-Use the repo-local hook setup to keep Go formatting out of commits:
+- `make hooks` installs the repository formatting hook.
+- `make check` checks formatting, tests and builds.
+- `go test -race ./...` checks concurrent behavior.
+- `go test ./tests -run '^$' -bench . -benchmem` measures routing, compilation, binding, rendering, compression and tracing.
 
-```bash
-make hooks
-```
-
-That configures Git to run `.githooks/pre-commit`, which formats staged Go
-files before the commit is created.
-
-Useful local checks:
-
-- `make fmt` to rewrite tracked Go files in place
-- `make fmt-check` to verify formatting without changing files
-- `make check` to run formatting, tests, and the build
-
-## Request Extraction
-
-Aku uses struct sections to define where data comes from. Each section is optional.
-
-```go
-type CreateProductRequest struct {
-	Header struct {
-		IDPToken string `header:"X-IDP-Token"`
-	}
-	Path struct {
-		Category string `path:"category"`
-	}
-	Query struct {
-		Preview bool `query:"preview"`
-	}
-	Body struct {
-		Name  string  `json:"name" validate:"required"`
-		Price float64 `json:"price" validate:"gt=0"`
-	}
-}
-```
-
-Non-pointer query, header, and form fields are required by default. Add
-`aku:"optional"` when a zero value is meaningful and your handler applies
-defaults:
-
-```go
-type ListProductsRequest struct {
-	Query struct {
-		Offset int `query:"offset" aku:"optional"`
-		Limit  int `query:"limit"  aku:"optional"`
-	}
-}
-```
-
-Validation tags are enforced when the application is configured with a validator;
-explicit `Validate() error` hooks run without that option:
-
-```go
-app := aku.New(aku.WithValidator(validator.New()))
-```
-
-Typed JSON bodies default to a 1 MiB framework limit. Set `WithMaxBodyBytes` to
-change or disable that limit; `middleware.BodySizeLimit` remains available when
-the same policy must also cover standard handlers and form uploads. JSON bodies
-require `application/json` or a `+json` media type, and `WithStrictJSON` rejects
-unknown object fields. If an existing JSON decoder must accept a concrete vendor
-media type, add it explicitly with `WithJSONRequestMediaTypes`; Aku does not
-register general request codecs.
-
-Request cookies use a first-class `Cookie` section:
-
-```go
-type Request struct {
-	Cookie struct {
-		Session string `cookie:"session"`
-	}
-}
-```
-
-Sessions, CSRF, signing, and identity policy remain application or middleware
-concerns.
-
-Typed responses remain JSON by default. Use an explicit output struct when the
-response needs status, headers, cookies, or a non-JSON body. Existing JSON,
-text, HTML, bytes, file, stream, and reader serializers can publish a concrete
-custom media type with `WithResponseMediaType`; this changes metadata and the
-`Content-Type` header, not serialization:
-
-```go
-type Response struct {
-	Status int `status:""`
-	Body   aku.HTML `body:""`
-}
-
-// A vendor JSON response keeps JSON encoding but publishes the vendor type.
-akErr := aku.Get(app, "/report", reportHandler,
-	aku.WithResponseMediaType("application/vnd.example.report+json"),
-)
-_ = akErr
-```
-
-## Middleware
-
-Use standard `func(http.Handler) http.Handler` middleware at the application or route level.
-
-```go
-app := aku.New(
-    aku.WithGlobalMiddleware(middleware.Recover, middleware.Logger),
-)
-
-aku.Post(app, "/secure", MyHandler, 
-    aku.WithMiddleware(AuthMiddleware),
-)
-```
-
-## Conventions and Escape Hatches
-
-Aku makes the common API path conventional without requiring an application to
-adopt a project layout or an infrastructure stack. Use the first level that
-matches the route:
-
-1. **Typed handler**: request sections and the output type provide the request,
-   response, validation, and OpenAPI contract.
-2. **Explicit typed response**: output fields tagged with `status`, `header`,
-   `cookie`, or `body` make non-JSON behavior and dynamic metadata local to the
-   response type.
-3. **Standard handler**: `HandleHTTP` and `http.Handler` middleware support
-   third-party handlers, custom protocols, and routes that do not benefit from
-   typed extraction.
-4. **Additive OpenAPI patch**: `WithOpenAPIPatch` adds responses, parameters, or
-   tags while retaining the generated operation. Use it for documented
-   application errors such as 403 or 429.
-5. **Explicit OpenAPI operation**: `WithOpenAPIOperation` replaces the generated
-   documentation for a route when a raw or custom handler's contract cannot be
-   inferred. The registered method and pattern still win, and runtime behavior
-   does not change. Define at least one response in the explicit operation.
-
-For example, a health handler can keep its ordinary `net/http` implementation
-while publishing a precise response contract:
-
-```go
-import "github.com/nijaru/aku/openapi"
-
-err := app.HandleHTTP(
-	http.MethodGet,
-	"/healthz",
-	healthHandler,
-	aku.WithOpenAPIOperation(openapi.Operation{
-		Summary: "Health status",
-		Responses: map[string]openapi.Response{
-			"200": {Description: "The service is healthy."},
-		},
-	}),
-)
-```
-
-The patch and override are documentation escape hatches, not a second runtime
-contract system. They keep the internal operation descriptor authoritative for
-dispatch while letting an application describe behavior that Aku cannot discover
-from a standard handler. Patches compose in option order; an existing response
-can be enriched with additional media types or headers.
-
-## Standard Handler Escape Hatches
-
-Aku keeps `http.Handler` compatibility for endpoints that do not need a typed request struct.
-`HandleHTTP` registers any standard handler with route metadata and middleware, while `Metrics`
-is a shorthand for read-only GET endpoints such as `/metrics`.
-
-```go
-if err := app.HandleHTTP(
-	http.MethodGet,
-	"/healthz",
-	http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}),
-	aku.WithSummary("Health check"),
-); err != nil {
-	log.Fatal(err)
-}
-
-if err := app.Metrics("/metrics", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusOK)
-})); err != nil {
-	log.Fatal(err)
-}
-```
-
-These routes still participate in application, group, and route middleware, and they still feed
-OpenAPI metadata. A raw handler can use `WithResponseMediaType` as a default
-header, but its own explicit header remains authoritative.
-
-All registration methods return an error when the input contract, `ServeMux` pattern, or route
-conflicts with an existing registration; check those errors during startup. Static file routes are
-intentionally not included in OpenAPI.
-
-## Server Runtime
-
-`app.Run(addr)` listens for SIGINT and SIGTERM. If your application owns the
-listener and cancellation policy, use `app.Serve(ctx, listener)` instead.
-Both freeze registration. On shutdown Aku drains active HTTP requests up to
-`ShutdownTimeout`, then closes remaining HTTP connections and returns the
-shutdown error. Applications must close upgraded WebSocket sessions themselves.
-
-Both entry points use these `http.Server` defaults:
-`ReadHeaderTimeout=5s`, `ReadTimeout=30s`, `WriteTimeout=30s`, and
-`IdleTimeout=120s`. For long-lived streaming endpoints, set the write timeout
-to zero or construct your own `http.Server` with `app` as the handler.
-
-```go
-app := aku.New(aku.WithServerTimeouts(aku.ServerTimeouts{
-	ReadHeader: 5 * time.Second,
-	Read:       30 * time.Second,
-	Write:      0, // allow long-lived streams
-	Idle:       120 * time.Second,
-}))
-```
-
-Aku closes reader responses that implement `io.ReadCloser`. SSE producers
-should select on request cancellation when sending events. Once headers are
-committed, stream failures go to error observers rather than a second response.
-
-## Browser Applications
-
-Aku stays API-first. Browser-facing concerns such as cookie sessions, CSRF,
-HTML rendering, and template engines should be composed as standard
-`net/http` middleware or `http.Handler` routes through `Use`, `WithMiddleware`,
-and `HandleHTTP`. Aku will not force a session store, CSRF library, template
-engine, or application architecture.
-
-For a runnable example that combines typed JSON, multipart upload, webhook input,
-health probes, an embedded SPA, and generated API docs, run:
-
-```bash
-go run ./examples/reference
-```
-
-## Testing
-
-Aku's test helpers are in the public `aku/test` package:
-
-```go
-test.Test(t, app).Get("/items").ExpectStatus(http.StatusOK)
-```
-
-The helpers are a thin layer over `httptest`; use `httptest` directly when
-the fluent assertions don't fit.
+`github.com/nijaru/aku/test` provides fluent assertions over `httptest`: `test.Test(t, api).Get("/items").ExpectStatus(http.StatusOK)`. It accepts any `http.Handler`.
 
 ## License
 

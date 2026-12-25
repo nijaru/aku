@@ -27,6 +27,15 @@ func (v *ValidationRequest) Validate() error {
 	return nil
 }
 
+func mustCompile[T any](t *testing.T) (bind.Extractor[T], *bind.Schema) {
+	t.Helper()
+	extract, schema, err := bind.Compile[T](nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return extract, schema
+}
+
 func TestCompiler_OptionalFields(t *testing.T) {
 	type OptionalRequest struct {
 		Query struct {
@@ -37,7 +46,7 @@ func TestCompiler_OptionalFields(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[OptionalRequest]()
+	extractor, _ := mustCompile[OptionalRequest](t)
 
 	t.Run("present", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/?page=2", nil)
@@ -98,7 +107,7 @@ func TestCompiler_SliceFields(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[SliceRequest]()
+	extractor, _ := mustCompile[SliceRequest](t)
 
 	req := httptest.NewRequest(http.MethodGet, "/?tags=go&tags=web&ids=1&ids=2", nil)
 	req.Header.Add("X-Values", "10")
@@ -137,7 +146,7 @@ func TestCompiler_QueryFastPathDecodesEncodedKey(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[Request]()
+	extractor, _ := mustCompile[Request](t)
 	req := httptest.NewRequest(http.MethodGet, "/?filter%5Bname%5D=aku", nil)
 	var in Request
 
@@ -162,7 +171,7 @@ func TestCompiler_HeaderLookupIsCaseInsensitive(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[Request]()
+	extractor, _ := mustCompile[Request](t)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("X-API-KEY", "secret")
 	var in Request
@@ -188,7 +197,7 @@ func TestCompiler_MapKeyCoercion(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[Request]()
+	extractor, _ := mustCompile[Request](t)
 	req := httptest.NewRequest(http.MethodGet, "/?value%5B42%5D=aku", nil)
 	var in Request
 
@@ -213,7 +222,7 @@ func TestCompiler_RequiredFileNeedsMultipartValue(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[Request]()
+	extractor, _ := mustCompile[Request](t)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	var in Request
 
@@ -242,7 +251,7 @@ func TestCompiler_Schema(t *testing.T) {
 		}
 	}
 
-	_, schema := bind.Compiler[SchemaRequest]()
+	_, schema := mustCompile[SchemaRequest](t)
 
 	if len(schema.Parameters) != 2 {
 		t.Errorf("expected 2 parameters, got %d", len(schema.Parameters))
@@ -269,7 +278,7 @@ func TestCompiler_Schema(t *testing.T) {
 }
 
 func TestCompiler_Validation(t *testing.T) {
-	extractor, _ := bind.Compiler[ValidationRequest]()
+	extractor, _ := mustCompile[ValidationRequest](t)
 
 	// Invalid input
 	body := bytes.NewBufferString(`{"age": 16}`)
@@ -314,7 +323,7 @@ func TestCompiler_FullExtraction(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[FullRequest]()
+	extractor, _ := mustCompile[FullRequest](t)
 
 	// Mock request
 	body := bytes.NewBufferString(`{"name": "aku"}`)
@@ -360,7 +369,7 @@ func TestCompiler_CoercionErrors(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[PathRequest]()
+	extractor, _ := mustCompile[PathRequest](t)
 
 	req := httptest.NewRequest(http.MethodGet, "/users/abc", nil)
 	req.SetPathValue("id", "abc") // Not an integer
@@ -385,7 +394,7 @@ func TestCompiler_MapFields(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[MapRequest]()
+	extractor, _ := mustCompile[MapRequest](t)
 
 	req := httptest.NewRequest(
 		http.MethodGet,
@@ -440,7 +449,7 @@ func TestCompiler_NestedStructs(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[NestedRequest]()
+	extractor, _ := mustCompile[NestedRequest](t)
 
 	req := httptest.NewRequest(
 		http.MethodGet,
@@ -477,7 +486,7 @@ func TestCompiler_NestedStructsPointer(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[NestedRequest]()
+	extractor, _ := mustCompile[NestedRequest](t)
 
 	// 1. Present
 	req := httptest.NewRequest(http.MethodGet, "/?filter[name]=aku", nil)
@@ -525,7 +534,7 @@ func TestCompiler_NestedHeaders(t *testing.T) {
 		}
 	}
 
-	extractor, _ := bind.Compiler[NestedRequest]()
+	extractor, _ := mustCompile[NestedRequest](t)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("X-Config[X-Env]", "prod")

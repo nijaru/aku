@@ -11,13 +11,11 @@ import (
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/middleware"
+	"github.com/nijaru/aku/compress"
 	"github.com/nijaru/brotli"
 )
 
 func TestCompressionMiddleware(t *testing.T) {
-	app := aku.New(aku.WithGlobalMiddleware(middleware.Compress))
-
 	type In struct{}
 	type Out struct {
 		Message string `json:"message"`
@@ -27,7 +25,7 @@ func TestCompressionMiddleware(t *testing.T) {
 		return Out{Message: strings.Repeat("a", 2000)}, nil
 	}
 
-	aku.Get(app, "/test", h)
+	app := compress.Handler(mustBuild(t, aku.Config{}, aku.Get("/test", h)))
 
 	t.Run("Brotli", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/test", nil)
@@ -155,7 +153,7 @@ func TestCompressionMiddleware(t *testing.T) {
 
 	t.Run("BrotliWildcard", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/test", nil)
-		req.Header.Set("Accept-Encoding", "gzip, *;q=0.5")
+		req.Header.Set("Accept-Encoding", "gzip;q=0.25, *;q=0.5")
 		rec := httptest.NewRecorder()
 
 		app.ServeHTTP(rec, req)
@@ -165,6 +163,16 @@ func TestCompressionMiddleware(t *testing.T) {
 				"expected wildcard to allow Brotli, got %s",
 				rec.Header().Get("Content-Encoding"),
 			)
+		}
+	})
+
+	t.Run("ClientPrefersGzip", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/test", nil)
+		req.Header.Set("Accept-Encoding", "gzip, *;q=0.5")
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("got %q", got)
 		}
 	})
 
@@ -182,9 +190,15 @@ func TestCompressionMiddleware(t *testing.T) {
 
 	t.Run("SmallResponseNotCompressed", func(t *testing.T) {
 		// Below the minimum size, Brotli overhead exceeds the savings.
-		aku.Get(app, "/small", func(ctx context.Context, in In) (Out, error) {
-			return Out{Message: "ok"}, nil
-		})
+		app := compress.Handler(
+			mustBuild(
+				t,
+				aku.Config{},
+				aku.Get("/small", func(ctx context.Context, in In) (Out, error) {
+					return Out{Message: "ok"}, nil
+				}),
+			),
+		)
 
 		req := httptest.NewRequest("GET", "/small", nil)
 		req.Header.Set("Accept-Encoding", "br")
@@ -193,7 +207,10 @@ func TestCompressionMiddleware(t *testing.T) {
 		app.ServeHTTP(rec, req)
 
 		if rec.Header().Get("Content-Encoding") != "" {
-			t.Errorf("expected no Content-Encoding for small response, got %s", rec.Header().Get("Content-Encoding"))
+			t.Errorf(
+				"expected no Content-Encoding for small response, got %s",
+				rec.Header().Get("Content-Encoding"),
+			)
 		}
 		if rec.Body.String() != "{\"message\":\"ok\"}\n" {
 			t.Errorf("expected plaintext small response, got %q", rec.Body.String())
@@ -202,12 +219,18 @@ func TestCompressionMiddleware(t *testing.T) {
 
 	t.Run("NonCompressibleType", func(t *testing.T) {
 		// Register a route that returns an image (mocked)
-		aku.Get(app, "/image", func(ctx context.Context, in In) (aku.Stream, error) {
-			return aku.Stream{
-				Reader:      bytes.NewReader([]byte("fake-image-data")),
-				ContentType: "image/png",
-			}, nil
-		})
+		app := compress.Handler(
+			mustBuild(
+				t,
+				aku.Config{},
+				aku.Get("/image", func(ctx context.Context, in In) (aku.Stream, error) {
+					return aku.Stream{
+						Reader:      bytes.NewReader([]byte("fake-image-data")),
+						ContentType: "image/png",
+					}, nil
+				}),
+			),
+		)
 
 		req := httptest.NewRequest("GET", "/image", nil)
 		req.Header.Set("Accept-Encoding", "br")

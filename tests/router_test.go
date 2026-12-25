@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nijaru/aku/docs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/nijaru/aku"
+	"github.com/nijaru/aku/docs"
 	"github.com/nijaru/aku/problem"
 )
 
@@ -28,16 +28,13 @@ func myHandler(ctx context.Context, in MyInput) (MyOutput, error) {
 }
 
 func TestRegister(t *testing.T) {
-	app := aku.New()
-
-	err := aku.Get(app, "/test/{id}", myHandler, aku.WithStatus(http.StatusCreated))
-	if err != nil {
-		t.Fatalf("expected nil error on register, got %v", err)
-	}
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/test/{id}", myHandler, aku.WithStatus(http.StatusCreated)),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/test/123", nil)
-	// Go 1.22 path values mock for manual testing without a real ServeHTTP route match,
-	// but here we are using the real mux via app.ServeHTTP
 	rr := httptest.NewRecorder()
 
 	app.ServeHTTP(rr, req)
@@ -57,16 +54,18 @@ func TestRegister(t *testing.T) {
 }
 
 func TestRegisterRejectsUnsupportedInputTypes(t *testing.T) {
-	app := aku.New()
 	type In struct {
 		Query struct {
 			Value chan int `query:"value"`
 		}
 	}
 
-	err := aku.Get(app, "/unsupported", func(ctx context.Context, in In) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	_, err := aku.Build(
+		aku.Config{},
+		aku.Get("/unsupported", func(ctx context.Context, in In) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+	)
 	if err == nil {
 		t.Fatal("expected unsupported tagged type to fail at registration")
 	}
@@ -77,25 +76,30 @@ func TestRegisterRejectsUnsupportedInputTypes(t *testing.T) {
 	type BadSection struct {
 		Query string
 	}
-	err = aku.Get(app, "/bad-section", func(ctx context.Context, in BadSection) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	_, err = aku.Build(
+		aku.Config{},
+		aku.Get("/bad-section", func(ctx context.Context, in BadSection) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+	)
 	if err == nil || !strings.Contains(err.Error(), "Query section must be a struct") {
 		t.Fatalf("expected invalid Query section to fail at registration, got %v", err)
 	}
 }
 
 func TestRegisterRejectsInvalidAuthDeclaration(t *testing.T) {
-	app := aku.New()
 	type In struct {
 		Auth struct {
 			Key string `auth:"apikey:heder:X-API-Key"`
 		}
 	}
 
-	err := aku.Get(app, "/invalid-auth", func(ctx context.Context, in In) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	_, err := aku.Build(
+		aku.Config{},
+		aku.Get("/invalid-auth", func(ctx context.Context, in In) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+	)
 	if err == nil || !strings.Contains(err.Error(), "invalid API key declaration") {
 		t.Fatalf("expected invalid auth declaration error, got %v", err)
 	}
@@ -105,20 +109,18 @@ func TestRegisterRejectsInvalidAuthDeclaration(t *testing.T) {
 			Token string `auth:"bearer:token"`
 		}
 	}
-	err = aku.Get(
-		app,
+	_, err = aku.Build(aku.Config{}, aku.Get(
 		"/invalid-bearer",
 		func(ctx context.Context, in BadBearerTag) (struct{}, error) {
 			return struct{}{}, nil
 		},
-	)
+	))
 	if err == nil || !strings.Contains(err.Error(), "unsupported authentication declaration") {
 		t.Fatalf("expected invalid bearer declaration error, got %v", err)
 	}
 }
 
 func TestRegisterRejectsBodyAndForm(t *testing.T) {
-	app := aku.New()
 	type In struct {
 		Body struct {
 			Name string `json:"name"`
@@ -128,49 +130,55 @@ func TestRegisterRejectsBodyAndForm(t *testing.T) {
 		}
 	}
 
-	err := aku.Post(app, "/both", func(ctx context.Context, in In) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	_, err := aku.Build(
+		aku.Config{},
+		aku.Post("/both", func(ctx context.Context, in In) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+	)
 	if err == nil || !strings.Contains(err.Error(), "both Body and Form") {
 		t.Fatalf("expected Body/Form conflict error, got %v", err)
 	}
 }
 
 func TestRegisterRejectsMismatchedPathBinding(t *testing.T) {
-	app := aku.New()
 	type In struct {
 		Path struct {
 			ID string `path:"other"`
 		}
 	}
 
-	err := aku.Get(app, "/users/{id}", func(ctx context.Context, in In) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	_, err := aku.Build(
+		aku.Config{},
+		aku.Get("/users/{id}", func(ctx context.Context, in In) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+	)
 	if err == nil || !strings.Contains(err.Error(), "no matching path binding") {
 		t.Fatalf("expected path binding error, got %v", err)
 	}
 }
 
 func TestRegisterRejectsConflictingRoutes(t *testing.T) {
-	app := aku.New()
 	handler := func(ctx context.Context, in struct{}) (struct{}, error) {
 		return struct{}{}, nil
 	}
 
-	if err := aku.Get(app, "/conflict", handler); err != nil {
-		t.Fatalf("unexpected first registration error: %v", err)
-	}
-	if err := aku.Get(app, "/conflict", handler); err == nil {
+	route := aku.Get("/conflict", handler)
+	mustBuild(t, aku.Config{}, route)
+	if _, err := aku.Build(aku.Config{}, route, route); err == nil {
 		t.Fatal("expected conflicting route registration to return an error")
 	}
 }
 
 func TestRoutesReturnsMetadataSnapshot(t *testing.T) {
-	app := aku.New()
-	aku.Get(app, "/snapshot", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
-	}, aku.WithTags("original"))
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/snapshot", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}, aku.WithTags("original")),
+	)
 
 	routes := app.Routes()
 	routes[0].Summary = "mutated"
@@ -183,86 +191,54 @@ func TestRoutesReturnsMetadataSnapshot(t *testing.T) {
 	}
 }
 
-func TestHandleWithoutMetadataIsExcludedFromOpenAPI(t *testing.T) {
-	app := aku.New()
-	app.Handle(
-		http.MethodGet,
-		"/raw",
+func TestInternalHandleIsExcludedFromOpenAPI(t *testing.T) {
+	app := mustBuild(t, aku.Config{}, aku.Handle("GET /raw",
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}),
-		nil,
-	)
+		aku.WithInternal(),
+	))
 
 	doc := app.OpenAPIDocument("Raw API", "1.0.0")
 	if _, ok := doc.Paths["/raw"]; ok {
-		t.Fatal("expected raw route without metadata to be excluded from OpenAPI")
+		t.Fatal("expected internal raw route to be excluded from OpenAPI")
 	}
 }
 
-func TestRegistrationMethodsReturnErrors(t *testing.T) {
-	app := aku.New()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
-
-	if err := app.HandleHTTP(http.MethodGet, "/raw", handler); err != nil {
-		t.Fatalf("unexpected raw handler registration error: %v", err)
-	}
-	if err := app.HandleHTTP(http.MethodGet, "/raw", handler); err == nil {
-		t.Fatal("expected duplicate raw handler registration to return an error")
-	}
-
-	if err := app.Metrics("/metrics", handler); err != nil {
-		t.Fatalf("unexpected metrics registration error: %v", err)
-	}
-	if err := app.OpenAPI("/openapi.json", "API", "1.0.0"); err != nil {
-		t.Fatalf("unexpected OpenAPI registration error: %v", err)
-	}
-	if err := app.OpenAPI("/openapi.json", "API", "1.0.0"); err == nil {
-		t.Fatal("expected duplicate OpenAPI registration to return an error")
-	}
-	if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
-		t.Fatalf("unexpected Swagger UI registration error: %v", err)
-	}
-	if err := docs.RedocUI(app, "/redoc", "/openapi.json"); err != nil {
-		t.Fatalf("unexpected Redoc registration error: %v", err)
-	}
-	if err := app.StaticFS("/assets", nil); err == nil {
-		t.Fatal("expected nil static file system to return an error")
-	}
-	if err := app.HandleHTTP(http.MethodGet, "/partial", handler); err != nil {
-		t.Fatalf("unexpected setup route registration error: %v", err)
-	}
-	if err := app.StaticFS("/partial", http.Dir(".")); err == nil {
-		t.Fatal("expected conflicting static route registration to return an error")
-	}
-	partial := httptest.NewRecorder()
-	app.ServeHTTP(partial, httptest.NewRequest(http.MethodGet, "/partial/test", nil))
-	if partial.Code != http.StatusNotFound {
-		t.Fatalf("failed static registration partially changed the mux: got %d", partial.Code)
-	}
-
-	group := app.Group("/v1")
-	if err := group.HandleHTTP(http.MethodGet, "/raw", handler); err != nil {
-		t.Fatalf("unexpected group handler registration error: %v", err)
-	}
-	if err := group.Metrics("/metrics", handler); err != nil {
-		t.Fatalf("unexpected group metrics registration error: %v", err)
+func TestBuildRawAndStaticRoutes(t *testing.T) {
+	handler := http.NotFoundHandler()
+	raw := aku.Handle("GET /raw", handler)
+	metrics := aku.Handle("GET /metrics", handler)
+	api := mustBuild(t, aku.Config{}, raw, metrics, aku.Group("/v1", raw, metrics))
+	spec := aku.Handle("GET /openapi.json", api.OpenAPIHandler("API", "1.0.0"))
+	mustBuild(t, aku.Config{}, spec,
+		aku.Handle("GET /docs", docs.SwaggerUIHandler("/openapi.json")),
+		aku.Handle("GET /redoc", docs.RedocUIHandler("/openapi.json")),
+	)
+	for name, routes := range map[string][]aku.Route{
+		"duplicate raw":     {raw, raw},
+		"duplicate OpenAPI": {spec, spec},
+		"nil filesystem":    {aku.StaticFS("/assets", nil)},
+		"static conflict":   {aku.Handle("GET /partial/", handler), aku.StaticFS("/partial", http.Dir("."))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if api, err := aku.Build(aku.Config{}, routes...); err == nil || api != nil {
+				t.Fatalf("expected nil API and build error, got %v, %v", api, err)
+			}
+		})
 	}
 }
 
 func TestFlushCommitsSuccessfulStatus(t *testing.T) {
-	app := aku.New()
-	app.HandleHTTP(
-		http.MethodGet,
-		"/flush",
+	app := mustBuild(t, aku.Config{}, aku.Handle("GET /flush",
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if err := http.NewResponseController(w).Flush(); err != nil {
-				t.Errorf("expected App to preserve ResponseController.Flush: %v", err)
+				t.Errorf("expected API to preserve ResponseController.Flush: %v", err)
 				return
 			}
 			w.WriteHeader(http.StatusInternalServerError)
 		}),
-	)
+	))
 
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/flush", nil))
@@ -272,11 +248,13 @@ func TestFlushCommitsSuccessfulStatus(t *testing.T) {
 }
 
 func TestRegister_NoContent(t *testing.T) {
-	app := aku.New()
-
-	aku.Post(app, "/test", func(ctx context.Context, in struct{}) (any, error) {
-		return nil, nil
-	}, aku.WithStatus(http.StatusNoContent))
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Post("/test", func(ctx context.Context, in struct{}) (any, error) {
+			return nil, nil
+		}, aku.WithStatus(http.StatusNoContent)),
+	)
 
 	req := httptest.NewRequest(http.MethodPost, "/test", nil)
 	rr := httptest.NewRecorder()
@@ -293,9 +271,7 @@ func TestRegister_NoContent(t *testing.T) {
 }
 
 func TestRegister_Error(t *testing.T) {
-	app := aku.New()
-
-	aku.Get(app, "/test/{id}", myHandler)
+	app := mustBuild(t, aku.Config{}, aku.Get("/test/{id}", myHandler))
 
 	req := httptest.NewRequest(http.MethodGet, "/test/abc", nil)
 	rr := httptest.NewRecorder()
@@ -321,17 +297,19 @@ func TestRegister_Error(t *testing.T) {
 }
 
 func TestRegister_RejectsTrailingJSONBody(t *testing.T) {
-	app := aku.New()
-
 	type In struct {
 		Body struct {
 			Name string `json:"name"`
 		}
 	}
 
-	aku.Post(app, "/body", func(ctx context.Context, in In) (map[string]string, error) {
-		return map[string]string{"name": in.Body.Name}, nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Post("/body", func(ctx context.Context, in In) (map[string]string, error) {
+			return map[string]string{"name": in.Body.Name}, nil
+		}),
+	)
 
 	req := httptest.NewRequest(
 		http.MethodPost,
@@ -349,10 +327,13 @@ func TestRegister_RejectsTrailingJSONBody(t *testing.T) {
 }
 
 func TestHandlerErrorDoesNotLeakInternalDetail(t *testing.T) {
-	app := aku.New()
-	aku.Get(app, "/failure", func(ctx context.Context, in struct{}) (struct{}, error) {
-		return struct{}{}, errors.New("database password: super-secret")
-	})
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/failure", func(ctx context.Context, in struct{}) (struct{}, error) {
+			return struct{}{}, errors.New("database password: super-secret")
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/failure", nil)
 	rec := httptest.NewRecorder()
@@ -367,16 +348,14 @@ func TestHandlerErrorDoesNotLeakInternalDetail(t *testing.T) {
 }
 
 func TestMiddleware(t *testing.T) {
-	app := aku.New()
 	var order []string
 
-	// Global middleware
-	app.Use(func(next http.Handler) http.Handler {
+	global := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			order = append(order, "global")
 			next.ServeHTTP(w, r)
 		})
-	})
+	}
 
 	// Route-specific middleware
 	routeMW := func(next http.Handler) http.Handler {
@@ -386,10 +365,12 @@ func TestMiddleware(t *testing.T) {
 		})
 	}
 
-	aku.Get(app, "/test", func(ctx context.Context, in any) (any, error) {
-		order = append(order, "handler")
-		return map[string]string{"status": "ok"}, nil
-	}, aku.WithMiddleware(routeMW))
+	app := global(
+		mustBuild(t, aku.Config{}, aku.Get("/test", func(ctx context.Context, in any) (any, error) {
+			order = append(order, "handler")
+			return map[string]string{"status": "ok"}, nil
+		}, aku.WithMiddleware(routeMW))),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	rr := httptest.NewRecorder()
@@ -413,15 +394,14 @@ func TestMiddleware(t *testing.T) {
 }
 
 func TestHandleHTTP(t *testing.T) {
-	app := aku.New()
 	var order []string
 
-	app.Use(func(next http.Handler) http.Handler {
+	global := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			order = append(order, "global")
 			next.ServeHTTP(w, r)
 		})
-	})
+	}
 
 	routeMW := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -430,9 +410,7 @@ func TestHandleHTTP(t *testing.T) {
 		})
 	}
 
-	app.HandleHTTP(
-		http.MethodGet,
-		"/metrics",
+	app := mustBuild(t, aku.Config{}, aku.Handle("GET /metrics",
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			order = append(order, "handler")
 			w.WriteHeader(http.StatusCreated)
@@ -440,12 +418,12 @@ func TestHandleHTTP(t *testing.T) {
 		aku.WithMiddleware(routeMW),
 		aku.WithStatus(http.StatusCreated),
 		aku.WithSummary("Metrics"),
-	)
+	))
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rr := httptest.NewRecorder()
 
-	app.ServeHTTP(rr, req)
+	global(app).ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("expected 201 Created, got %d", rr.Code)

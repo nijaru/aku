@@ -51,7 +51,7 @@ func compileCookie(sectionIdx int, typ reflect.Type) (internalExtractor, []Param
 	}
 
 	return func(_ context.Context, r *http.Request, v reflect.Value, _ *Config) error {
-		section := v.Field(sectionIdx)
+		section := sectionValue(v, sectionIdx)
 		for _, step := range steps {
 			cookie, err := r.Cookie(step.name)
 			if errors.Is(err, http.ErrNoCookie) {

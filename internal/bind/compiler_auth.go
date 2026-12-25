@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func validateAuthFields(typ reflect.Type) error {
+func validateAuthFields(typ reflect.Type, flat bool) error {
 	for i := 0; i < typ.NumField(); i++ {
 		field := typ.Field(i)
 		if field.PkgPath != "" {
@@ -17,6 +17,9 @@ func validateAuthFields(typ reflect.Type) error {
 		}
 
 		tag := field.Tag.Get("auth")
+		if flat && tag == "" {
+			continue
+		}
 		base := field.Type
 		for base.Kind() == reflect.Pointer {
 			base = base.Elem()
@@ -105,9 +108,13 @@ func compileAuth(sectionIdx int, typ reflect.Type) (internalExtractor, []AuthSch
 		authTag := field.Tag.Get("auth")
 		fTyp := field.Type
 
-		// Detect Bearer by type name for convenience
-		isBearer := strings.EqualFold(fTyp.Name(), "Bearer") ||
-			(fTyp.Kind() == reflect.Pointer && strings.EqualFold(fTyp.Elem().Name(), "Bearer"))
+		if sectionIdx == rootSection && authTag == "" {
+			continue
+		}
+		for fTyp.Kind() == reflect.Pointer {
+			fTyp = fTyp.Elem()
+		}
+		isBearer := strings.EqualFold(fTyp.Name(), "Bearer")
 
 		if isBearer || authTag == "bearer" {
 			name := authTag
@@ -194,7 +201,7 @@ func compileAuth(sectionIdx int, typ reflect.Type) (internalExtractor, []AuthSch
 
 	// Build the extractor
 	extractor := func(ctx context.Context, r *http.Request, v reflect.Value, cfg *Config) error {
-		section := v.Field(sectionIdx)
+		section := sectionValue(v, sectionIdx)
 
 		for _, step := range steps {
 			f := section.Field(step.fieldIdx)
@@ -239,7 +246,7 @@ func compileAuth(sectionIdx int, typ reflect.Type) (internalExtractor, []AuthSch
 				}
 
 				// Set the bearer value
-				if f.Kind() == reflect.Pointer {
+				for f.Kind() == reflect.Pointer {
 					if f.IsNil() {
 						f.Set(reflect.New(f.Type().Elem()))
 					}
@@ -278,7 +285,7 @@ func compileAuth(sectionIdx int, typ reflect.Type) (internalExtractor, []AuthSch
 					continue
 				}
 
-				if f.Kind() == reflect.Pointer {
+				for f.Kind() == reflect.Pointer {
 					if f.IsNil() {
 						f.Set(reflect.New(f.Type().Elem()))
 					}

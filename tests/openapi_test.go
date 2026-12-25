@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/nijaru/aku/docs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/nijaru/aku"
+	"github.com/nijaru/aku/docs"
 )
 
 type UserRequest struct {
@@ -33,13 +34,16 @@ func GetUser(ctx context.Context, in UserRequest) (*UserResponse, error) {
 }
 
 func TestOpenAPI(t *testing.T) {
-	app := aku.New()
-	aku.Get(
-		app, "/users/{id}", GetUser,
-		aku.WithSummary("Get a user"),
-		aku.WithDescription("Returns a user by their ID"),
-		aku.WithTags("Users"),
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/users/{id}", GetUser,
+			aku.WithSummary("Get a user"),
+			aku.WithDescription("Returns a user by their ID"),
+			aku.WithTags("Users"),
+		),
 	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	doc := app.OpenAPIDocument("My API", "1.0.0")
 	if doc.Info.Title != "My API" {
@@ -87,17 +91,16 @@ func TestOpenAPI(t *testing.T) {
 	// Verify components
 	components := raw["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
-	if _, ok := schemas["github.com.nijaru.aku.UserResponse"]; !ok {
-		t.Errorf(
-			"expected github.com.nijaru.aku.UserResponse in components/schemas, but got %v",
-			schemas,
-		)
+	key := "github.com.nijaru.aku.UserResponse"
+	if reflect.TypeFor[UserResponse]().PkgPath() == "command-line-arguments_test" {
+		key = "command-line-arguments.UserResponse"
+	}
+	if _, ok := schemas[key]; !ok {
+		t.Errorf("expected %s in components/schemas, but got %v", key, schemas)
 	}
 }
 
 func TestOpenAPI_Advanced(t *testing.T) {
-	app := aku.New()
-
 	type AdvancedRequest struct {
 		Query struct {
 			Age int `query:"age" validate:"min=18,max=120"`
@@ -108,9 +111,14 @@ func TestOpenAPI_Advanced(t *testing.T) {
 		}
 	}
 
-	aku.Post(app, "/advanced", func(ctx context.Context, in AdvancedRequest) (*aku.SSE, error) {
-		return &aku.SSE{}, nil
-	})
+	app, err := aku.Build(aku.Config{},
+		aku.Post("/advanced", func(ctx context.Context, in AdvancedRequest) (*aku.SSE, error) {
+			return &aku.SSE{}, nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	doc := app.OpenAPIDocument("Advanced API", "1.1.0")
 	path := doc.Paths["/advanced"]["post"]
@@ -151,10 +159,14 @@ func TestOpenAPI_Advanced(t *testing.T) {
 }
 
 func TestOpenAPI_DocumentsConcreteReaderOutputsAsBinary(t *testing.T) {
-	app := aku.New()
-	aku.Get(app, "/download", func(ctx context.Context, in struct{}) (*bytes.Reader, error) {
-		return bytes.NewReader([]byte("download")), nil
-	})
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/download", func(ctx context.Context, in struct{}) (*bytes.Reader, error) {
+			return bytes.NewReader([]byte("download")), nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	response := app.OpenAPIDocument("Reader API", "1.0.0").Paths["/download"]["get"].Responses["200"]
 	media, ok := response.Content["application/octet-stream"]
@@ -198,33 +210,26 @@ func TestOpenAPI_UIEscapesSpecURL(t *testing.T) {
 	}
 }
 
-func TestOpenAPIHandlerReflectsRoutesRegisteredAfterFirstRequest(t *testing.T) {
-	app := aku.New()
-	app.OpenAPI("/openapi.json", "Dynamic API", "1.0.0")
-
-	requestSpec := func() map[string]any {
+func TestOpenAPIHandlerUsesBuiltRoutes(t *testing.T) {
+	app, err := aku.Build(aku.Config{}, aku.Get("/users/{id}", GetUser))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := app.OpenAPIHandler("Users API", "1.0.0")
+	for range 2 {
 		rec := httptest.NewRecorder()
-		app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected OpenAPI status 200, got %d", rec.Code)
 		}
-		var doc map[string]any
+		var doc struct {
+			Paths map[string]map[string]json.RawMessage `json:"paths"`
+		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 			t.Fatalf("decode OpenAPI document: %v", err)
 		}
-		return doc
-	}
-
-	if paths := requestSpec()["paths"].(map[string]any); len(paths) != 0 {
-		t.Fatalf("expected no API routes initially, got %v", paths)
-	}
-
-	aku.Get(app, "/late", func(ctx context.Context, in struct{}) (string, error) {
-		return "late", nil
-	})
-
-	paths := requestSpec()["paths"].(map[string]any)
-	if _, ok := paths["/late"]; !ok {
-		t.Fatalf("expected late route in refreshed OpenAPI document: %v", paths)
+		if len(doc.Paths) != 1 || doc.Paths["/users/{id}"]["get"] == nil {
+			t.Fatalf("expected only the built user route, got %v", doc.Paths)
+		}
 	}
 }

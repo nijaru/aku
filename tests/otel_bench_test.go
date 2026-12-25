@@ -12,12 +12,14 @@ import (
 
 func BenchmarkOTelMiddleware(b *testing.B) {
 	tp := noop.NewTracerProvider()
-	app := aku.New()
-	app.Use(otelaku.Middleware(otelaku.WithTracerProvider(tp)))
+	wrap := otelaku.Middleware(otelaku.WithTracerProvider(tp))
 
-	aku.Get(app, "/bench", func(ctx context.Context, _ struct{}) (string, error) {
-		return "ok", nil
-	})
+	api := mustBuild(b, aku.Config{},
+		aku.Get("/bench", func(ctx context.Context, _ struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	req := httptest.NewRequest("GET", "/bench", nil)
 	w := newBenchmarkResponseWriter()
@@ -32,12 +34,13 @@ func BenchmarkOTelMiddleware(b *testing.B) {
 
 func BenchmarkOTelPerRoute(b *testing.B) {
 	tp := noop.NewTracerProvider()
-	app := aku.New()
 	mw := otelaku.Middleware(otelaku.WithTracerProvider(tp))
 
-	aku.Get(app, "/bench", func(ctx context.Context, _ struct{}) (string, error) {
-		return "ok", nil
-	}, aku.WithMiddleware(mw))
+	app := mustBuild(b, aku.Config{},
+		aku.Get("/bench", func(ctx context.Context, _ struct{}) (string, error) {
+			return "ok", nil
+		}, aku.WithMiddleware(mw)),
+	)
 
 	req := httptest.NewRequest("GET", "/bench", nil)
 	w := newBenchmarkResponseWriter()
@@ -51,11 +54,11 @@ func BenchmarkOTelPerRoute(b *testing.B) {
 }
 
 func BenchmarkNoOTel(b *testing.B) {
-	app := aku.New()
-
-	aku.Get(app, "/bench", func(ctx context.Context, _ struct{}) (string, error) {
-		return "ok", nil
-	})
+	app := mustBuild(b, aku.Config{},
+		aku.Get("/bench", func(ctx context.Context, _ struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
 
 	req := httptest.NewRequest("GET", "/bench", nil)
 	w := newBenchmarkResponseWriter()

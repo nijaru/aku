@@ -17,22 +17,22 @@ func TestOTelMiddleware(t *testing.T) {
 	sr := tracetest.NewSpanRecorder()
 	tp := trace.NewTracerProvider(trace.WithSpanProcessor(sr))
 
-	app := aku.New()
-	app.AddErrorObserver(otelaku.ErrorObserver())
-	app.Use(otelaku.Middleware(otelaku.WithTracerProvider(tp)))
+	wrap := otelaku.Middleware(otelaku.WithTracerProvider(tp))
 
-	aku.Get(app, "/users/{id}", func(ctx context.Context, in struct {
-		Path struct {
-			ID string `path:"id"`
-		}
-	},
-	) (string, error) {
-		return "hello " + in.Path.ID, nil
-	})
-
-	aku.Get(app, "/error", func(ctx context.Context, _ struct{}) (string, error) {
-		return "", problem.BadRequest("bad request")
-	})
+	api := mustBuild(t, aku.Config{ObserveError: otelaku.ErrorObserver()},
+		aku.Get("/users/{id}", func(ctx context.Context, in struct {
+			Path struct {
+				ID string `path:"id"`
+			}
+		},
+		) (string, error) {
+			return "hello " + in.Path.ID, nil
+		}),
+		aku.Get("/error", func(ctx context.Context, _ struct{}) (string, error) {
+			return "", problem.BadRequest("bad request")
+		}),
+	)
+	app := wrap(api)
 
 	t.Run("Names span with route pattern", func(t *testing.T) {
 		sr.Reset()

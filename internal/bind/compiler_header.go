@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 )
 
 // compileHeader creates an internalExtractor for the Header section of the request struct.
@@ -19,7 +18,7 @@ func compileHeader(sectionIdx int, typ reflect.Type) (internalExtractor, []Param
 	steps, params := compileHeaderLevel(typ, "")
 
 	return func(ctx context.Context, r *http.Request, v reflect.Value, cfg *Config) error {
-		section := v.Field(sectionIdx)
+		section := sectionValue(v, sectionIdx)
 
 		for _, step := range steps {
 			if err := step(r.Header, section, nil); err != nil {
@@ -92,13 +91,7 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 			fTyp = fTyp.Elem()
 		}
 
-		// Support recursion for structs that are not Custom Binders and do not implement TextUnmarshaler
-		isBinder := fTyp.Implements(binderType) || reflect.PointerTo(fTyp).Implements(binderType)
-		isText := fTyp.Implements(textUnmarshalerType) ||
-			reflect.PointerTo(fTyp).Implements(textUnmarshalerType)
-
-		if fTyp.Kind() == reflect.Struct && fTyp != reflect.TypeFor[time.Time]() && !isBinder &&
-			!isText {
+		if nestedParameter(fTyp) {
 			subSteps, subParams := compileHeaderLevel(fTyp, name)
 			subPrefix := name + "["
 			fieldIdx := i

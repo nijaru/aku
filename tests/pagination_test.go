@@ -15,11 +15,14 @@ type pageInput struct {
 }
 
 func TestPaginationPageInput_DefaultsWhenQueryMissing(t *testing.T) {
-	app := aku.New()
-	aku.Get(app, "/items", func(ctx context.Context, in pageInput) (map[string]int, error) {
-		offset, limit := in.Query.Params()
-		return map[string]int{"offset": offset, "limit": limit}, nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/items", func(ctx context.Context, in pageInput) (map[string]int, error) {
+			offset, limit := in.Query.Params()
+			return map[string]int{"offset": offset, "limit": limit}, nil
+		}),
+	)
 
 	test.Test(t, app).
 		Get("/items").
@@ -28,11 +31,14 @@ func TestPaginationPageInput_DefaultsWhenQueryMissing(t *testing.T) {
 }
 
 func TestPaginationPageInput_BindsProvidedQuery(t *testing.T) {
-	app := aku.New()
-	aku.Get(app, "/items", func(ctx context.Context, in pageInput) (map[string]int, error) {
-		offset, limit := in.Query.Params()
-		return map[string]int{"offset": offset, "limit": limit}, nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/items", func(ctx context.Context, in pageInput) (map[string]int, error) {
+			offset, limit := in.Query.Params()
+			return map[string]int{"offset": offset, "limit": limit}, nil
+		}),
+	)
 
 	test.Test(t, app).
 		Get("/items?offset=40&limit=10").

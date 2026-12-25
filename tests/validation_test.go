@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/go-playground/validator/v10"
 	"github.com/nijaru/aku"
 	"github.com/nijaru/aku/test"
 )
@@ -20,12 +19,14 @@ type ValidationRequest struct {
 }
 
 func TestValidationMessages(t *testing.T) {
-	v := validator.New()
-	app := aku.New(aku.WithValidator(v))
-
-	aku.Post(app, "/validate", func(ctx context.Context, in ValidationRequest) (string, error) {
-		return "ok", nil
-	})
+	v := aku.NewValidator()
+	app := mustBuild(
+		t,
+		aku.Config{Validator: v},
+		aku.Post("/validate", func(ctx context.Context, in ValidationRequest) (string, error) {
+			return "ok", nil
+		}),
+	)
 
 	t.Run("Custom query message", func(t *testing.T) {
 		test.Test(t, app).
@@ -84,10 +85,13 @@ func TestValidationMessages(t *testing.T) {
 				Name string `query:"name" validate:"required"`
 			}
 		}
-		app2 := aku.New(aku.WithValidator(v))
-		aku.Get(app2, "/default", func(ctx context.Context, in DefaultReq) (string, error) {
-			return "ok", nil
-		})
+		app2 := mustBuild(
+			t,
+			aku.Config{Validator: v},
+			aku.Get("/default", func(ctx context.Context, in DefaultReq) (string, error) {
+				return "ok", nil
+			}),
+		)
 
 		test.Test(t, app2).
 			Get("/default").

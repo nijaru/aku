@@ -94,9 +94,9 @@ func TestReferenceAppSurface(t *testing.T) {
 				document.Components.SecuritySchemes,
 			)
 		}
-		if _, ok := document.Components.SecuritySchemes["Token"]; !ok {
+		if _, ok := document.Components.SecuritySchemes["bearer"]; !ok {
 			t.Fatalf(
-				"expected inferred Token security scheme, got %v",
+				"expected inferred bearer security scheme, got %v",
 				document.Components.SecuritySchemes,
 			)
 		}

@@ -3,9 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/nijaru/aku/docs"
 	"log"
 	"net/http"
+
+	"github.com/nijaru/aku/docs"
 
 	"github.com/nijaru/aku"
 	"github.com/nijaru/aku/auth"
@@ -20,35 +21,29 @@ func SecureHandler(ctx context.Context, _ struct{}) (SecureResponse, error) {
 }
 
 func main() {
-	app := aku.New()
-
-	// Define security scheme for OpenAPI
-	app.AddSecurityScheme("BearerAuth", aku.SecurityScheme{
-		Type:         "http",
-		Scheme:       "bearer",
-		BearerFormat: "JWT",
-	})
-	// RequireBearer checks only the credential shape. Real applications must
-	// add token verification and authorization policy in their own middleware.
-
-	// Apply security metadata to route
-	if err := aku.Get(
-		app, "/secure", SecureHandler,
-		aku.WithMiddleware(auth.RequireBearer()),
-		aku.WithSecurityName("BearerAuth"),
-		aku.WithSummary("A secure endpoint"),
-		aku.WithTag("Authentication"),
-	); err != nil {
+	api, err := aku.Build(
+		aku.Config{
+			SecuritySchemes: map[string]aku.SecurityScheme{
+				"BearerAuth": {Type: "http", Scheme: "bearer", BearerFormat: "JWT"},
+			},
+		},
+		// This checks credential shape only. Add verification and authorization in production.
+		aku.Get(
+			"/secure",
+			SecureHandler,
+			aku.WithMiddleware(auth.RequireBearer()),
+			aku.WithSecurityName("BearerAuth"),
+			aku.WithSummary("A secure endpoint"),
+			aku.WithTag("Authentication"),
+		),
+	)
+	if err != nil {
 		log.Fatal(err)
 	}
-
-	if err := app.OpenAPI("/openapi.json", "Secure API", "1.0.0"); err != nil {
-		log.Fatal(err)
-	}
-	if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
-		log.Fatal(err)
-	}
-
+	app := http.NewServeMux()
+	app.Handle("/", api)
+	app.Handle("GET /openapi.json", api.OpenAPIHandler("Secure API", "1.0.0"))
+	app.Handle("GET /docs", docs.SwaggerUIHandler("/openapi.json"))
 	fmt.Println("Server running on http://localhost:8080")
 	fmt.Println("Check the documentation for security requirements at http://localhost:8080/docs")
 	log.Fatal(http.ListenAndServe(":8080", app))

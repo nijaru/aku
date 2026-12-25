@@ -51,71 +51,53 @@ type acceptanceWebhookInput struct {
 }
 
 func TestAcceptance_ApplicationSurface(t *testing.T) {
-	app := aku.New(
-		aku.WithValidator(validator.New()),
-		aku.WithGlobalMiddleware(
-			middleware.BodySizeLimit(middleware.BodySizeLimitConfig{MaxBodyBytes: 1 << 20}),
-		),
-	)
-
-	if err := aku.Post(
-		app,
-		"/api/items/{id}",
-		func(ctx context.Context, in acceptanceItemInput) (map[string]string, error) {
-			return map[string]string{
-				"id":    in.Path.ID,
-				"name":  in.Body.Name,
-				"echo":  in.Query.Echo,
-				"token": string(in.Auth.Token),
-			}, nil
-		},
-		aku.WithStatus(http.StatusCreated),
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := aku.Post(
-		app,
-		"/api/uploads",
-		func(ctx context.Context, in acceptanceUploadInput) (string, error) {
-			uploaded := file.File{Header: in.Form.Photo}
-			if err := uploaded.Validate(1<<20, "text/plain; charset=utf-8"); err != nil {
-				return "", err
-			}
-			return in.Form.Name, nil
-		},
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := aku.Post(
-		app,
-		"/webhooks/provider",
-		func(ctx context.Context, in acceptanceWebhookInput) (map[string]string, error) {
-			return map[string]string{
-				"event":     in.Body.Event,
-				"signature": in.Header.Signature,
-			}, nil
-		},
-	); err != nil {
-		t.Fatal(err)
-	}
-
 	checks := middleware.NewHealthChecker()
 	checks.Add("database", middleware.HealthyCheck)
-	if err := app.HandleHTTP(http.MethodGet, "/health", checks.Liveness()); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.HandleHTTP(http.MethodGet, "/ready", checks.Readiness()); err != nil {
-		t.Fatal(err)
-	}
-
 	webRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(webRoot, "index.html"), []byte("<html>app</html>\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.Static("/web", webRoot, aku.WithSPA())
-	app.OpenAPI("/openapi.json", "Acceptance API", "1.0.0")
+
+	api := mustBuild(t, aku.Config{Validator: validator.New()},
+		aku.Post(
+			"/api/items/{id}",
+			func(ctx context.Context, in acceptanceItemInput) (map[string]string, error) {
+				return map[string]string{
+					"id":    in.Path.ID,
+					"name":  in.Body.Name,
+					"echo":  in.Query.Echo,
+					"token": string(in.Auth.Token),
+				}, nil
+			},
+			aku.WithStatus(http.StatusCreated),
+		),
+		aku.Post(
+			"/api/uploads",
+			func(ctx context.Context, in acceptanceUploadInput) (string, error) {
+				uploaded := file.File{Header: in.Form.Photo}
+				if err := uploaded.Validate(1<<20, "text/plain; charset=utf-8"); err != nil {
+					return "", err
+				}
+				return in.Form.Name, nil
+			},
+		),
+		aku.Post(
+			"/webhooks/provider",
+			func(ctx context.Context, in acceptanceWebhookInput) (map[string]string, error) {
+				return map[string]string{
+					"event":     in.Body.Event,
+					"signature": in.Header.Signature,
+				}, nil
+			},
+		),
+		aku.Handle("GET /health", checks.Liveness()),
+		aku.Handle("GET /ready", checks.Readiness()),
+		aku.Static("/web", webRoot, aku.WithSPA()),
+	)
+	mux := http.NewServeMux()
+	mux.Handle("GET /openapi.json", api.OpenAPIHandler("Acceptance API", "1.0.0"))
+	mux.Handle("/", api)
+	app := middleware.BodySizeLimit(middleware.BodySizeLimitConfig{MaxBodyBytes: 1 << 20})(mux)
 
 	t.Run("typed API auth and validation", func(t *testing.T) {
 		req := httptest.NewRequest(

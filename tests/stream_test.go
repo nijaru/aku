@@ -13,11 +13,11 @@ import (
 )
 
 func TestStream_Reader(t *testing.T) {
-	app := aku.New()
-
-	aku.Get(app, "/stream", func(ctx context.Context, in any) (io.Reader, error) {
-		return strings.NewReader("hello world"), nil
-	})
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/stream", func(ctx context.Context, in any) (io.Reader, error) {
+			return strings.NewReader("hello world"), nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/stream", nil)
 	rr := httptest.NewRecorder()
@@ -40,12 +40,11 @@ func TestStream_Reader(t *testing.T) {
 }
 
 func TestStream_NilReaderReturnsProblem(t *testing.T) {
-	app := aku.New()
-	if err := aku.Get(app, "/stream", func(ctx context.Context, in any) (*bytes.Reader, error) {
-		return nil, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/stream", func(ctx context.Context, in any) (*bytes.Reader, error) {
+			return nil, nil
+		}),
+	)
 
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
@@ -55,14 +54,14 @@ func TestStream_NilReaderReturnsProblem(t *testing.T) {
 }
 
 func TestStream_StreamType(t *testing.T) {
-	app := aku.New()
-
-	aku.Get(app, "/stream-type", func(ctx context.Context, in any) (aku.Stream, error) {
-		return aku.Stream{
-			Reader:      strings.NewReader("hello text"),
-			ContentType: "text/plain",
-		}, nil
-	})
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/stream-type", func(ctx context.Context, in any) (aku.Stream, error) {
+			return aku.Stream{
+				Reader:      strings.NewReader("hello text"),
+				ContentType: "text/plain",
+			}, nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/stream-type", nil)
 	rr := httptest.NewRecorder()
@@ -83,14 +82,14 @@ func TestStream_StreamType(t *testing.T) {
 }
 
 func TestStream_PointerStreamType(t *testing.T) {
-	app := aku.New()
-
-	aku.Get(app, "/stream-type", func(ctx context.Context, in any) (*aku.Stream, error) {
-		return &aku.Stream{
-			Reader:      strings.NewReader("hello pointer stream"),
-			ContentType: "text/plain",
-		}, nil
-	})
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/stream-type", func(ctx context.Context, in any) (*aku.Stream, error) {
+			return &aku.Stream{
+				Reader:      strings.NewReader("hello pointer stream"),
+				ContentType: "text/plain",
+			}, nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/stream-type", nil)
 	rr := httptest.NewRecorder()
@@ -109,12 +108,11 @@ func TestStream_PointerStreamType(t *testing.T) {
 }
 
 func TestStream_NilReaderReturnsServerError(t *testing.T) {
-	app := aku.New()
-	if err := aku.Get(app, "/stream", func(ctx context.Context, in struct{}) (aku.Stream, error) {
-		return aku.Stream{}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/stream", func(ctx context.Context, in struct{}) (aku.Stream, error) {
+			return aku.Stream{}, nil
+		}),
+	)
 
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
@@ -124,15 +122,15 @@ func TestStream_NilReaderReturnsServerError(t *testing.T) {
 }
 
 func TestStream_SSE(t *testing.T) {
-	app := aku.New()
-
-	aku.Get(app, "/events", func(ctx context.Context, in any) (aku.SSE, error) {
-		ch := make(chan aku.Event, 2)
-		ch <- aku.Event{Data: "hello"}
-		ch <- aku.Event{Data: "world"}
-		close(ch)
-		return aku.SSE{Events: ch}, nil
-	})
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/events", func(ctx context.Context, in any) (aku.SSE, error) {
+			ch := make(chan aku.Event, 2)
+			ch <- aku.Event{Data: "hello"}
+			ch <- aku.Event{Data: "world"}
+			close(ch)
+			return aku.Events(ch), nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/events", nil)
 	rr := httptest.NewRecorder()
@@ -154,14 +152,15 @@ func TestStream_SSE(t *testing.T) {
 }
 
 func TestStream_PointerSSE(t *testing.T) {
-	app := aku.New()
-
-	aku.Get(app, "/events", func(ctx context.Context, in any) (*aku.SSE, error) {
-		ch := make(chan aku.Event, 1)
-		ch <- aku.Event{Data: "pointer"}
-		close(ch)
-		return &aku.SSE{Events: ch}, nil
-	})
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/events", func(ctx context.Context, in any) (*aku.SSE, error) {
+			ch := make(chan aku.Event, 1)
+			ch <- aku.Event{Data: "pointer"}
+			close(ch)
+			stream := aku.Events(ch)
+			return &stream, nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/events", nil)
 	rr := httptest.NewRecorder()
@@ -175,12 +174,11 @@ func TestStream_PointerSSE(t *testing.T) {
 }
 
 func TestStream_NilEventsReturnsServerError(t *testing.T) {
-	app := aku.New()
-	if err := aku.Get(app, "/events", func(ctx context.Context, in struct{}) (aku.SSE, error) {
-		return aku.SSE{}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/events", func(ctx context.Context, in struct{}) (aku.SSE, error) {
+			return aku.SSE{}, nil
+		}),
+	)
 
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/events", nil))
@@ -190,14 +188,14 @@ func TestStream_NilEventsReturnsServerError(t *testing.T) {
 }
 
 func TestStream_SSEMultilineData(t *testing.T) {
-	app := aku.New()
-
-	aku.Get(app, "/events", func(ctx context.Context, in any) (aku.SSE, error) {
-		ch := make(chan aku.Event, 1)
-		ch <- aku.Event{ID: "a\nb", Event: "message", Data: "hello\nworld"}
-		close(ch)
-		return aku.SSE{Events: ch}, nil
-	})
+	app := mustBuild(t, aku.Config{},
+		aku.Get("/events", func(ctx context.Context, in any) (aku.SSE, error) {
+			ch := make(chan aku.Event, 1)
+			ch <- aku.Event{ID: "a\nb", Event: "message", Data: "hello\nworld"}
+			close(ch)
+			return aku.Events(ch), nil
+		}),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/events", nil)
 	rr := httptest.NewRecorder()

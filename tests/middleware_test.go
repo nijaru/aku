@@ -12,12 +12,14 @@ import (
 )
 
 func TestMiddleware_SecurityHeaders_Defaults(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.SecurityHeaders())
+	wrap := middleware.SecurityHeaders()
 
-	aku.Get(app, "/secure", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
-	})
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/secure", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	test.Test(t, app).
 		Get("/secure").
@@ -34,8 +36,7 @@ func TestMiddleware_SecurityHeaders_Defaults(t *testing.T) {
 }
 
 func TestMiddleware_SecurityHeaders_Custom(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.SecurityHeaders(middleware.SecurityHeadersOptions{
+	wrap := middleware.SecurityHeaders(middleware.SecurityHeadersOptions{
 		ContentSecurityPolicy:     "default-src 'none'",
 		HSTSMaxAge:                63072000,
 		HSTSIncludeSubDomains:     true,
@@ -43,11 +44,14 @@ func TestMiddleware_SecurityHeaders_Custom(t *testing.T) {
 		XFrameOptions:             "SAMEORIGIN",
 		ReferrerPolicy:            "no-referrer",
 		CrossOriginEmbedderPolicy: "require-corp",
-	}))
-
-	aku.Get(app, "/secure", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
 	})
+
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/secure", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	test.Test(t, app).
 		Get("/secure").
@@ -61,14 +65,16 @@ func TestMiddleware_SecurityHeaders_Custom(t *testing.T) {
 }
 
 func TestMiddleware_SecurityHeaders_DisabledHSTS(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.SecurityHeaders(middleware.SecurityHeadersOptions{
+	wrap := middleware.SecurityHeaders(middleware.SecurityHeadersOptions{
 		HSTSMaxAge: -1,
-	}))
-
-	aku.Get(app, "/secure", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
 	})
+
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/secure", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	resp := test.Test(t, app).
 		Get("/secure").
@@ -80,18 +86,20 @@ func TestMiddleware_SecurityHeaders_DisabledHSTS(t *testing.T) {
 }
 
 func TestMiddleware_SecurityHeaders_DisabledHeaders(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.SecurityHeaders(middleware.SecurityHeadersOptions{
+	wrap := middleware.SecurityHeaders(middleware.SecurityHeadersOptions{
 		DisabledHeaders: []string{
 			"Content-Security-Policy",
 			"X-Frame-Options",
 			"X-Content-Type-Options",
 		},
-	}))
-
-	aku.Get(app, "/secure", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
 	})
+
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/secure", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	resp := test.Test(t, app).
 		Get("/secure").
@@ -112,12 +120,14 @@ func TestMiddleware_SecurityHeaders_DisabledHeaders(t *testing.T) {
 }
 
 func TestMiddleware_SecurityHeaders_NoCOEPByDefault(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.SecurityHeaders())
+	wrap := middleware.SecurityHeaders()
 
-	aku.Get(app, "/secure", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
-	})
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/secure", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	resp := test.Test(t, app).
 		Get("/secure").
@@ -129,12 +139,14 @@ func TestMiddleware_SecurityHeaders_NoCOEPByDefault(t *testing.T) {
 }
 
 func TestMiddleware_SecurityHeaders_EmptyOptions(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.SecurityHeaders(middleware.SecurityHeadersOptions{}))
+	wrap := middleware.SecurityHeaders(middleware.SecurityHeadersOptions{})
 
-	aku.Get(app, "/secure", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
-	})
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/secure", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	test.Test(t, app).
 		Get("/secure").
@@ -143,12 +155,14 @@ func TestMiddleware_SecurityHeaders_EmptyOptions(t *testing.T) {
 }
 
 func TestMiddleware_Recover(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.Recover)
+	wrap := middleware.Recover
 
-	aku.Get(app, "/panic", func(ctx context.Context, in struct{}) (string, error) {
-		panic("boom")
-	})
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/panic", func(ctx context.Context, in struct{}) (string, error) {
+			panic("boom")
+		}),
+	)
+	app := wrap(api)
 
 	test.Test(t, app).
 		Get("/panic").
@@ -162,17 +176,19 @@ func TestMiddleware_Recover(t *testing.T) {
 }
 
 func TestMiddleware_Timeout(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.Timeout(10 * time.Millisecond))
+	wrap := middleware.Timeout(10 * time.Millisecond)
 
-	aku.Get(app, "/slow", func(ctx context.Context, in struct{}) (string, error) {
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-			return "done", nil
-		}
-	})
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/slow", func(ctx context.Context, in struct{}) (string, error) {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+				return "done", nil
+			}
+		}),
+	)
+	app := wrap(api)
 
 	test.Test(t, app).
 		Get("/slow").
@@ -180,16 +196,18 @@ func TestMiddleware_Timeout(t *testing.T) {
 }
 
 func TestMiddleware_CORS(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.CORS(middleware.CORSOptions{
+	wrap := middleware.CORS(middleware.CORSOptions{
 		AllowedOrigins: []string{"http://example.com"},
 		AllowedMethods: []string{"GET", "POST"},
 		AllowedHeaders: []string{"Content-Type"},
-	}))
-
-	aku.Get(app, "/cors", func(ctx context.Context, in struct{}) (string, error) {
-		return "ok", nil
 	})
+
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/cors", func(ctx context.Context, in struct{}) (string, error) {
+			return "ok", nil
+		}),
+	)
+	app := wrap(api)
 
 	t.Run("Valid Origin", func(t *testing.T) {
 		test.Test(t, app).

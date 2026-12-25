@@ -16,15 +16,19 @@ type User struct {
 }
 
 func TestTester_Fixes(t *testing.T) {
-	app := aku.New()
-
-	aku.Post(app, "/echo", func(ctx context.Context, in struct {
+	app, err := aku.Build(aku.Config{}, aku.Post("/echo", func(ctx context.Context, in struct {
 		Body User
 	},
 	) (User, error) {
 		return in.Body, nil
-	})
-
+	}), aku.Get("/empty", func(ctx context.Context, in struct{}) (any, error) {
+		return nil, nil
+	}, aku.WithStatus(http.StatusNoContent)), aku.Get("/number", func(ctx context.Context, in struct{}) (map[string]any, error) {
+		return map[string]any{"val": 123}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	at := test.Test(t, app)
 
 	t.Run("Body exhaustion fix", func(t *testing.T) {
@@ -38,20 +42,12 @@ func TestTester_Fixes(t *testing.T) {
 	})
 
 	t.Run("Nil JSON expectation fix", func(t *testing.T) {
-		aku.Get(app, "/empty", func(ctx context.Context, in struct{}) (any, error) {
-			return nil, nil
-		}, aku.WithStatus(http.StatusNoContent))
-
 		at.Get("/empty").
 			ExpectStatus(http.StatusNoContent).
 			ExpectJSON(nil)
 	})
 
 	t.Run("Numeric comparison fix", func(t *testing.T) {
-		aku.Get(app, "/number", func(ctx context.Context, in struct{}) (map[string]any, error) {
-			return map[string]any{"val": 123}, nil
-		})
-
 		// 123 in map will be float64 after unmarshal, but our fix should handle it
 		at.Get("/number").
 			ExpectStatus(http.StatusOK).
@@ -60,14 +56,15 @@ func TestTester_Fixes(t *testing.T) {
 }
 
 func TestTester_WithBody(t *testing.T) {
-	app := aku.New()
-	aku.Post(app, "/body", func(ctx context.Context, in struct {
+	app, err := aku.Build(aku.Config{}, aku.Post("/body", func(ctx context.Context, in struct {
 		Body map[string]string
 	},
 	) (map[string]string, error) {
 		return in.Body, nil
-	})
-
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	at := test.Test(t, app)
 	at.Post("/body").
 		WithBody(strings.NewReader(`{"foo":"bar"}`)).

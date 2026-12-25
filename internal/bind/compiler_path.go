@@ -45,7 +45,7 @@ func compilePath(sectionIdx int, typ reflect.Type) (internalExtractor, []Paramet
 	}
 
 	return func(ctx context.Context, r *http.Request, v reflect.Value, cfg *Config) error {
-		section := v.Field(sectionIdx)
+		section := sectionValue(v, sectionIdx)
 		for _, info := range infos {
 			val := r.PathValue(info.name)
 			if val != "" {

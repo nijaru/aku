@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Config holds configuration for the binder extractors.
@@ -69,84 +68,112 @@ type BindError struct {
 	Challenge string // Optional WWW-Authenticate challenge for auth failures.
 }
 
-// Validate checks the input shape and tagged scalar types before a route is
-// registered. Keeping this separate from Compiler preserves the small test and
-// internal compiler API while allowing the public router to fail fast on
-// misconfigured routes instead of returning the same 422 for every request.
-func Validate[T any]() error {
+func validatedSections[T any]() ([]inputSection, error) {
 	typ := reflect.TypeFor[T]()
 	if typ.Kind() == reflect.Interface {
-		return nil
+		return nil, nil
 	}
 	if typ.Kind() != reflect.Struct {
-		return fmt.Errorf("input type must be a struct or interface, got %s", typ)
+		return nil, fmt.Errorf("input type must be a struct or interface, got %s", typ)
 	}
 
-	hasBody := false
-	hasForm := false
+	sections, err := inputSections(typ)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sections {
+		switch s.name {
+		case "Body", "Ctx":
+			continue
+		case "Auth":
+			err = validateAuthFields(s.typ, s.index == rootSection)
+		default:
+			err = validateTaggedFields(s.typ, strings.ToLower(s.name), s.name)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return sections, nil
+}
+
+const rootSection = -1
+
+func sectionValue(v reflect.Value, index int) reflect.Value {
+	if index == rootSection {
+		return v
+	}
+	return v.Field(index)
+}
+
+type inputSection struct {
+	name  string
+	index int
+	typ   reflect.Type
+}
+
+// Flat fields share one scan of the input per source. Explicit tags take
+// precedence over conventional section names, including Body and Query.
+func inputSections(typ reflect.Type) ([]inputSection, error) {
+	var sections []inputSection
+	flat := make(map[string]bool)
+	var hasBody, hasForm bool
 	for field := range typ.Fields() {
-		if field.PkgPath != "" {
+		if !field.IsExported() {
 			continue
 		}
-
-		switch field.Name {
-		case "Path":
-			if field.Type.Kind() != reflect.Struct {
-				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
+		name := ""
+		for _, source := range []string{"Path", "Query", "Header", "Cookie", "Auth", "Body"} {
+			tag, ok := field.Tag.Lookup(strings.ToLower(source))
+			if !ok {
+				continue
 			}
-			if err := validateTaggedFields(field.Type, "path", field.Name); err != nil {
-				return err
+			if name != "" {
+				return nil, fmt.Errorf("%s has multiple input sources", field.Name)
 			}
-		case "Query":
-			if field.Type.Kind() != reflect.Struct {
-				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
+			if tag == "" && source != "Body" {
+				return nil, fmt.Errorf("%s has empty %s tag", field.Name, source)
 			}
-			if err := validateTaggedFields(field.Type, "query", field.Name); err != nil {
-				return err
+			name = source
+		}
+		s := inputSection{name, field.Index[0], field.Type}
+		if name == "" {
+			s.name = field.Name
+			switch s.name {
+			case "Body":
+			case "Path", "Query", "Header", "Cookie", "Auth", "Form", "Ctx":
+				if field.Type.Kind() != reflect.Struct {
+					return nil, fmt.Errorf(
+						"%s section must be a struct, got %s",
+						field.Name,
+						field.Type,
+					)
+				}
+			default:
+				continue
 			}
-		case "Header":
-			if field.Type.Kind() != reflect.Struct {
-				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
+		} else if name != "Body" {
+			if flat[name] {
+				continue
 			}
-			if err := validateTaggedFields(field.Type, "header", field.Name); err != nil {
-				return err
+			flat[name] = true
+			s.index, s.typ = rootSection, typ
+		}
+		switch s.name {
+		case "Body":
+			if hasBody {
+				return nil, errors.New("input cannot declare multiple bodies")
 			}
-		case "Cookie":
-			if field.Type.Kind() != reflect.Struct {
-				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
-			}
-			if err := validateTaggedFields(field.Type, "cookie", field.Name); err != nil {
-				return err
-			}
+			hasBody = true
 		case "Form":
 			hasForm = true
-			if field.Type.Kind() != reflect.Struct {
-				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
-			}
-			if err := validateTaggedFields(field.Type, "form", field.Name); err != nil {
-				return err
-			}
-		case "Body":
-			hasBody = true
-		case "Ctx":
-			if field.Type.Kind() != reflect.Struct {
-				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
-			}
-		case "Auth":
-			if field.Type.Kind() != reflect.Struct {
-				return fmt.Errorf("%s section must be a struct, got %s", field.Name, field.Type)
-			}
-			if err := validateAuthFields(field.Type); err != nil {
-				return err
-			}
-		default:
-			continue
 		}
+		sections = append(sections, s)
 	}
 	if hasBody && hasForm {
-		return errors.New("input cannot declare both Body and Form sections")
+		return nil, errors.New("input cannot declare both Body and Form sections")
 	}
-	return nil
+	return sections, nil
 }
 
 func validateTaggedFields(typ reflect.Type, tagName, prefix string) error {
@@ -184,15 +211,17 @@ func validateTaggedFieldsStack(
 			continue
 		}
 
+		if tagName == "path" || tagName == "cookie" {
+			if err := validateCoercer(field.Type); err != nil {
+				return fmt.Errorf("%s (%s): %w", name, tag, err)
+			}
+			continue
+		}
 		base := field.Type
 		for base.Kind() == reflect.Pointer {
 			base = base.Elem()
 		}
-		isBinder := base.Implements(binderType) || reflect.PointerTo(base).Implements(binderType)
-		isText := base.Implements(textUnmarshalerType) ||
-			reflect.PointerTo(base).Implements(textUnmarshalerType)
-		if base.Kind() == reflect.Struct && base != reflect.TypeFor[time.Time]() && !isBinder &&
-			!isText {
+		if nestedParameter(base) {
 			if err := validateTaggedFieldsStack(base, tagName, name, stack); err != nil {
 				return err
 			}
@@ -219,6 +248,11 @@ func validateTaggedFieldsStack(
 		}
 	}
 	return nil
+}
+
+// Structs with a scalar coercer (including time.Time and url.URL) are leaves.
+func nestedParameter(base reflect.Type) bool {
+	return base.Kind() == reflect.Struct && validateCoercer(base) != nil
 }
 
 func validateCoercer(typ reflect.Type) error {
@@ -266,23 +300,14 @@ func fieldRequired(field reflect.StructField) bool {
 	return required
 }
 
-// Compiler inspects a generic input type once at startup and builds
-// a static Extractor and Schema that avoids repeated per-request type inspection.
-// JSON bodies accept application/json by default.
-func Compiler[T any]() (Extractor[T], *Schema) {
-	return compiler[T](nil)
-}
-
-// CompilerWithJSONMediaTypes compiles an input type whose Body section is
-// decoded as JSON for the additional, exact media types supplied by the
-// caller. application/json remains accepted as the default.
-func CompilerWithJSONMediaTypes[T any](mediaTypes []string) (Extractor[T], *Schema) {
-	return compiler[T](mediaTypes)
-}
-
-func compiler[T any](mediaTypes []string) (Extractor[T], *Schema) {
-	var t T
-	typ := reflect.TypeOf(t)
+// Compile validates the declaration and derives both extraction and the schema
+// from the same section list.
+func Compile[T any](mediaTypes []string) (Extractor[T], *Schema, error) {
+	sections, err := validatedSections[T]()
+	if err != nil {
+		return nil, nil, err
+	}
+	typ := reflect.TypeFor[T]()
 	schema := &Schema{}
 	bodyMediaTypes := []string{"application/json"}
 	for _, mediaType := range mediaTypes {
@@ -292,42 +317,41 @@ func compiler[T any](mediaTypes []string) (Extractor[T], *Schema) {
 	}
 
 	// If the input is not a struct, or is empty, we don't need to extract anything.
-	if typ == nil || typ.Kind() != reflect.Struct {
+	if typ.Kind() != reflect.Struct {
 		return func(ctx context.Context, r *http.Request, t *T, v reflect.Value, cfg *Config) error {
 			return nil
-		}, schema
+		}, schema, nil
 	}
 
 	// Build up a list of step functions that each handle one section
 	// (Path, Query, Header, Body) and execute them in order at runtime.
 	var steps []internalExtractor
 
-	for i := 0; i < typ.NumField(); i++ {
-		field := typ.Field(i)
-
-		// For MVP, we only care about specific exported top-level struct sections.
-		switch field.Name {
+	for _, s := range sections {
+		i := s.index
+		switch s.name {
 		case "Path":
-			ex, params := compilePath(i, field.Type)
+			ex, params := compilePath(i, s.typ)
 			steps = append(steps, internalExtractor(ex))
 			schema.Parameters = append(schema.Parameters, params...)
 		case "Query":
-			ex, params := compileQuery(i, field.Type)
+			ex, params := compileQuery(i, s.typ)
 			steps = append(steps, internalExtractor(ex))
 			schema.Parameters = append(schema.Parameters, params...)
 		case "Header":
-			ex, params := compileHeader(i, field.Type)
+			ex, params := compileHeader(i, s.typ)
 			steps = append(steps, internalExtractor(ex))
 			schema.Parameters = append(schema.Parameters, params...)
 		case "Cookie":
-			ex, params := compileCookie(i, field.Type)
+			ex, params := compileCookie(i, s.typ)
 			steps = append(steps, internalExtractor(ex))
 			schema.Parameters = append(schema.Parameters, params...)
 		case "Form":
-			ex, params := compileForm(i, field.Type)
+			ex, params := compileForm(i, s.typ)
 			steps = append(steps, internalExtractor(ex))
 			schema.Parameters = append(schema.Parameters, params...)
 		case "Body":
+			field := typ.Field(i)
 			steps = append(
 				steps,
 				internalExtractor(compileBody(i, field.Type, fieldRequired(field), bodyMediaTypes)),
@@ -336,11 +360,11 @@ func compiler[T any](mediaTypes []string) (Extractor[T], *Schema) {
 			schema.BodyRequired = fieldRequired(field)
 			schema.BodyMediaTypes = slices.Clone(bodyMediaTypes)
 		case "Ctx":
-			ex, params := compileCtx(i, field.Type)
+			ex, params := compileCtx(i, s.typ)
 			steps = append(steps, internalExtractor(ex))
 			schema.Parameters = append(schema.Parameters, params...)
 		case "Auth":
-			ex, auth := compileAuth(i, field.Type)
+			ex, auth := compileAuth(i, s.typ)
 			steps = append(steps, internalExtractor(ex))
 			schema.Auth = append(schema.Auth, auth...)
 		}
@@ -368,7 +392,7 @@ func compiler[T any](mediaTypes []string) (Extractor[T], *Schema) {
 			return validator(t)
 		}
 		return nil
-	}, schema
+	}, schema, nil
 }
 
 // GetCustomMessages extracts the 'msg' tag from all fields of a struct and its sub-structs.

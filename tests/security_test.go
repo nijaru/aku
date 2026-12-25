@@ -8,28 +8,26 @@ import (
 )
 
 func TestOpenAPI_Security(t *testing.T) {
-	app := aku.New()
-
-	// Add global security schemes
-	app.AddSecurityScheme("BearerAuth", aku.SecurityScheme{
-		Type:         "http",
-		Scheme:       "bearer",
-		BearerFormat: "JWT",
-	})
-	app.AddSecurityScheme("ApiKeyAuth", aku.SecurityScheme{
-		Type: "apiKey",
-		In:   "header",
-		Name: "X-API-Key",
-	})
-
-	// Register route with security
-	aku.Get(app, "/secure", func(ctx context.Context, in struct{}) (string, error) {
-		return "secure", nil
-	}, aku.WithSecurity(map[string][]string{"BearerAuth": {}}))
-
-	aku.Get(app, "/multi-secure", func(ctx context.Context, in struct{}) (string, error) {
-		return "multi", nil
-	}, aku.WithSecurity(map[string][]string{"BearerAuth": {}, "ApiKeyAuth": {}}))
+	schemes := map[string]aku.SecurityScheme{
+		"BearerAuth": {
+			Type:         "http",
+			Scheme:       "bearer",
+			BearerFormat: "JWT",
+		},
+		"ApiKeyAuth": {
+			Type: "apiKey",
+			In:   "header",
+			Name: "X-API-Key",
+		},
+	}
+	app := mustBuild(t, aku.Config{SecuritySchemes: schemes},
+		aku.Get("/secure", func(ctx context.Context, in struct{}) (string, error) {
+			return "secure", nil
+		}, aku.WithSecurity(map[string][]string{"BearerAuth": {}})),
+		aku.Get("/multi-secure", func(ctx context.Context, in struct{}) (string, error) {
+			return "multi", nil
+		}, aku.WithSecurity(map[string][]string{"BearerAuth": {}, "ApiKeyAuth": {}})),
+	)
 
 	doc := app.OpenAPIDocument("Security API", "1.0.0")
 

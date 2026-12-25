@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-playground/validator/v10"
+	"github.com/nijaru/aku/internal/bind"
+
 	"github.com/nijaru/aku/auth"
 	"github.com/nijaru/aku/problem"
 )
@@ -38,7 +39,7 @@ type requestPlanAuthInput struct {
 func bindRequestPlan[In any](
 	t *testing.T,
 	plan *requestPlan[In],
-	app *App,
+	app *policy,
 	labels requestFailureLabels,
 	method, target string,
 ) (In, *httptest.ResponseRecorder) {
@@ -54,8 +55,11 @@ func bindRequestPlan[In any](
 }
 
 func TestRequestPlanBindSuccess(t *testing.T) {
-	app := New()
-	plan := newRequestPlan[requestPlanQueryInput](app, nil)
+	app := &policy{}
+	plan, err := newRequestPlan[requestPlanQueryInput](app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	in, rec := bindRequestPlan(t, plan, app, httpRequestLabels, http.MethodGet, "/?token=secret")
 	if rec.Code != http.StatusOK {
@@ -67,8 +71,11 @@ func TestRequestPlanBindSuccess(t *testing.T) {
 }
 
 func TestRequestPlanReleaseZeroesPooledInput(t *testing.T) {
-	app := New()
-	plan := newRequestPlan[requestPlanQueryInput](app, nil)
+	app := &policy{}
+	plan, err := newRequestPlan[requestPlanQueryInput](app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	pooled := plan.acquire()
 	pooled.ptr.Query.Token = "secret"
@@ -80,9 +87,12 @@ func TestRequestPlanReleaseZeroesPooledInput(t *testing.T) {
 }
 
 func TestRequestPlanExtractionFailureIs422(t *testing.T) {
-	app := New()
+	app := &policy{}
 	// String query fields are required by the binder.
-	plan := newRequestPlan[requestPlanQueryInput](app, nil)
+	plan, err := newRequestPlan[requestPlanQueryInput](app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	_, rec := bindRequestPlan(t, plan, app, httpRequestLabels, http.MethodGet, "/")
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -94,8 +104,11 @@ func TestRequestPlanExtractionFailureIs422(t *testing.T) {
 }
 
 func TestRequestPlanWebsocketLabels(t *testing.T) {
-	app := New()
-	plan := newRequestPlan[requestPlanQueryInput](app, nil)
+	app := &policy{}
+	plan, err := newRequestPlan[requestPlanQueryInput](app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	_, rec := bindRequestPlan(t, plan, app, websocketHandshakeLabels, http.MethodGet, "/")
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -107,8 +120,11 @@ func TestRequestPlanWebsocketLabels(t *testing.T) {
 }
 
 func TestRequestPlanValidatorFailureUsesCustomMessage(t *testing.T) {
-	app := New(WithValidator(validator.New()))
-	plan := newRequestPlan[requestPlanValidatedInput](app, nil)
+	app := &policy{validator: NewValidator()}
+	plan, err := newRequestPlan[requestPlanValidatedInput](app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	_, rec := bindRequestPlan(t, plan, app, httpRequestLabels, http.MethodGet, "/?token=ab")
 	if rec.Code != http.StatusUnprocessableEntity {
@@ -121,8 +137,11 @@ func TestRequestPlanValidatorFailureUsesCustomMessage(t *testing.T) {
 }
 
 func TestRequestPlanUnsupportedMediaTypeIs415(t *testing.T) {
-	app := New()
-	plan := newRequestPlan[requestPlanBodyInput](app, nil)
+	app := &policy{}
+	plan, err := newRequestPlan[requestPlanBodyInput](app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"x"}`))
 	req.Header.Set("Content-Type", "text/plain")
@@ -136,8 +155,11 @@ func TestRequestPlanUnsupportedMediaTypeIs415(t *testing.T) {
 }
 
 func TestRequestPlanMaxBytesIs413(t *testing.T) {
-	app := New(WithMaxBodyBytes(8))
-	plan := newRequestPlan[requestPlanBodyInput](app, nil)
+	app := &policy{bindConfig: bind.Config{MaxBodyBytes: 8}}
+	plan, err := newRequestPlan[requestPlanBodyInput](app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"toolong"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -151,8 +173,11 @@ func TestRequestPlanMaxBytesIs413(t *testing.T) {
 }
 
 func TestRequestPlanAuthFailureIs401WithChallenge(t *testing.T) {
-	app := New()
-	plan := newRequestPlan[requestPlanAuthInput](app, nil)
+	app := &policy{}
+	plan, err := newRequestPlan[requestPlanAuthInput](app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	_, rec := bindRequestPlan(t, plan, app, httpRequestLabels, http.MethodGet, "/")
 	if rec.Code != http.StatusUnauthorized {
@@ -164,7 +189,7 @@ func TestRequestPlanAuthFailureIs401WithChallenge(t *testing.T) {
 }
 
 func TestWriteBindErrorNonBindErrors(t *testing.T) {
-	app := New()
+	app := &policy{}
 
 	rec := httptest.NewRecorder()
 	writeBindError(app, rec, httptest.NewRequest(http.MethodGet, "/", nil), errTestPlain, "")
@@ -173,7 +198,13 @@ func TestWriteBindErrorNonBindErrors(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	writeBindError(app, rec, httptest.NewRequest(http.MethodGet, "/", nil), problem.NotFound("gone"), "")
+	writeBindError(
+		app,
+		rec,
+		httptest.NewRequest(http.MethodGet, "/", nil),
+		problem.NotFound("gone"),
+		"",
+	)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected problem status passthrough, got %d", rec.Code)
 	}

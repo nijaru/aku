@@ -20,36 +20,32 @@ func StreamReader(ctx context.Context, _ struct{}) (aku.Stream, error) {
 }
 
 func StreamSSE(ctx context.Context, _ struct{}) (*aku.SSE, error) {
-	events := make(chan aku.Event)
-
-	go func() {
-		defer close(events)
+	return &aku.SSE{Send: func(ctx context.Context, emit func(aku.Event) error) error {
+		timer := time.NewTicker(time.Second)
+		defer timer.Stop()
 		for i := range 5 {
 			select {
 			case <-ctx.Done():
-				return
-			case <-time.After(1 * time.Second):
-				events <- aku.Event{
-					ID:   fmt.Sprintf("%d", i),
-					Data: fmt.Sprintf("Event number %d at %s", i, time.Now().Format(time.TimeOnly)),
+				return nil
+			case now := <-timer.C:
+				if err := emit(aku.Event{ID: fmt.Sprint(i), Data: fmt.Sprintf("Event number %d at %s", i, now.Format(time.TimeOnly))}); err != nil {
+					return err
 				}
 			}
 		}
-	}()
-
-	return &aku.SSE{Events: events}, nil
+		return nil
+	}}, nil
 }
 
 func main() {
-	app := aku.New()
-
-	if err := aku.Get(app, "/stream", StreamReader); err != nil {
+	app, err := aku.Build(
+		aku.Config{},
+		aku.Get("/stream", StreamReader),
+		aku.Get("/events", StreamSSE),
+	)
+	if err != nil {
 		log.Fatal(err)
 	}
-	if err := aku.Get(app, "/events", StreamSSE); err != nil {
-		log.Fatal(err)
-	}
-
 	fmt.Println("Server running on http://localhost:8080")
 	fmt.Println("Try: curl -N http://localhost:8080/events")
 	log.Fatal(http.ListenAndServe(":8080", app))

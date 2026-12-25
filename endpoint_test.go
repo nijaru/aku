@@ -11,17 +11,28 @@ import (
 )
 
 func TestDefaultResponseStatusParity(t *testing.T) {
-	app := aku.New()
-	if err := aku.Get(app, "/empty", func(context.Context, struct{}) (aku.NoContent, error) { return aku.NoContent{}, nil }); err != nil {
-		t.Fatal(err)
-	}
-	if err := aku.Get(app, "/redirect", func(context.Context, struct{}) (aku.Redirect, error) { return aku.Redirect{Location: "/empty"}, nil }); err != nil {
-		t.Fatal(err)
-	}
-	if err := aku.Get(app, "/moved", func(context.Context, struct{}) (aku.Redirect, error) { return aku.Redirect{Location: "/empty"}, nil }, aku.WithStatus(http.StatusMovedPermanently)); err != nil {
-		t.Fatal(err)
-	}
-	if err := aku.Get(app, "/reset", func(context.Context, struct{}) (aku.NoContent, error) { return aku.NoContent{}, nil }, aku.WithStatus(http.StatusResetContent)); err != nil {
+	app, err := aku.Build(
+		aku.Config{},
+		aku.Get(
+			"/empty",
+			func(context.Context, struct{}) (aku.NoContent, error) { return aku.NoContent{}, nil },
+		),
+		aku.Get(
+			"/redirect",
+			func(context.Context, struct{}) (aku.Redirect, error) { return aku.Redirect{Location: "/empty"}, nil },
+		),
+		aku.Get(
+			"/moved",
+			func(context.Context, struct{}) (aku.Redirect, error) { return aku.Redirect{Location: "/empty"}, nil },
+			aku.WithStatus(http.StatusMovedPermanently),
+		),
+		aku.Get(
+			"/reset",
+			func(context.Context, struct{}) (aku.NoContent, error) { return aku.NoContent{}, nil },
+			aku.WithStatus(http.StatusResetContent),
+		),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 	doc := app.OpenAPIDocument("test", "1")
@@ -38,13 +49,17 @@ func TestDefaultResponseStatusParity(t *testing.T) {
 }
 
 func TestRecoveryAbortsPartialResponse(t *testing.T) {
-	app := aku.New(aku.WithGlobalMiddleware(middleware.Recover))
-	if err := app.HandleHTTP("GET", "/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("partial"))
-		panic("failed")
-	})); err != nil {
+	api, err := aku.Build(
+		aku.Config{},
+		aku.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("partial"))
+			panic("failed")
+		})),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
+	app := middleware.Recover(api)
 	rec := httptest.NewRecorder()
 	defer func() {
 		if got := recover(); got != http.ErrAbortHandler || rec.Body.String() != "partial" {

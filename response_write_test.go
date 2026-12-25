@@ -50,24 +50,6 @@ func (w *trackingWriter) Flush() { w.flushed = true }
 
 var _ http.Flusher = (*trackingWriter)(nil)
 
-type committedWriter struct {
-	*trackingWriter
-	committed bool
-}
-
-func (w *committedWriter) responseCommitted() bool { return w.committed }
-
-type unwrappingWriter struct {
-	inner http.ResponseWriter
-}
-
-func (w *unwrappingWriter) Header() http.Header { return w.inner.Header() }
-func (w *unwrappingWriter) Write(b []byte) (int, error) {
-	return w.inner.Write(b)
-}
-func (w *unwrappingWriter) WriteHeader(status int)      { w.inner.WriteHeader(status) }
-func (w *unwrappingWriter) Unwrap() http.ResponseWriter { return w.inner }
-
 func TestWriteJSONResponse_MarshalsBeforeCommitting(t *testing.T) {
 	w := newTrackingWriter()
 	err := writeJSONResponse(w, http.StatusOK, struct{ Ch chan int }{Ch: make(chan int)})
@@ -75,7 +57,11 @@ func TestWriteJSONResponse_MarshalsBeforeCommitting(t *testing.T) {
 		t.Fatal("expected marshal error")
 	}
 	if w.wroteHead || w.body.Len() != 0 {
-		t.Fatalf("response committed on marshal error: wroteHead=%v body=%q", w.wroteHead, w.body.String())
+		t.Fatalf(
+			"response committed on marshal error: wroteHead=%v body=%q",
+			w.wroteHead,
+			w.body.String(),
+		)
 	}
 }
 
@@ -85,7 +71,11 @@ func TestRenderJSON_MarshalsBeforeCommitting(t *testing.T) {
 		t.Fatal("expected marshal error")
 	}
 	if w.wroteHead || w.body.Len() != 0 {
-		t.Fatalf("response committed on marshal error: wroteHead=%v body=%q", w.wroteHead, w.body.String())
+		t.Fatalf(
+			"response committed on marshal error: wroteHead=%v body=%q",
+			w.wroteHead,
+			w.body.String(),
+		)
 	}
 }
 
@@ -112,7 +102,10 @@ func (r failingCloser) Close() error { return r.closeErr }
 
 func TestRenderReader_PropagatesCopyAndCloseErrors(t *testing.T) {
 	sentinel := errors.New("read failed")
-	if err := render.Reader(httptest.NewRecorder(), http.StatusOK, failingReader{sentinel}, "text/plain"); !errors.Is(err, sentinel) {
+	if err := render.Reader(httptest.NewRecorder(), http.StatusOK, failingReader{sentinel}, "text/plain"); !errors.Is(
+		err,
+		sentinel,
+	) {
 		t.Fatalf("expected read error, got %v", err)
 	}
 	if err := render.Reader(httptest.NewRecorder(), http.StatusOK, failingCloser{strings.NewReader("ok"), errors.New("close failed")}, "text/plain"); err == nil {
@@ -126,7 +119,10 @@ func TestResponsePlanReader_PropagatesError(t *testing.T) {
 		t.Fatal(err)
 	}
 	sentinel := errors.New("read failed")
-	if err := plan.write(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), failingReader{sentinel}); !errors.Is(err, sentinel) {
+	if err := plan.write(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), failingReader{sentinel}); !errors.Is(
+		err,
+		sentinel,
+	) {
 		t.Fatalf("expected read error, got %v", err)
 	}
 }
@@ -138,7 +134,7 @@ func TestRenderSSE_PropagatesWriteError(t *testing.T) {
 
 	w := newTrackingWriter()
 	w.failWrite = true
-	err := render.SSE(w, httptest.NewRequest(http.MethodGet, "/events", nil), ch)
+	err := render.SSE(w, httptest.NewRequest(http.MethodGet, "/events", nil), Events(ch).Send)
 	if !errors.Is(err, w.writeErr) {
 		t.Fatalf("expected write error, got %v", err)
 	}
@@ -149,7 +145,7 @@ func TestRenderSSE_PropagatesMarshalError(t *testing.T) {
 	ch <- render.SSEEvent{Data: func() {}}
 	close(ch)
 
-	if err := render.SSE(newTrackingWriter(), httptest.NewRequest(http.MethodGet, "/events", nil), ch); err == nil {
+	if err := render.SSE(newTrackingWriter(), httptest.NewRequest(http.MethodGet, "/events", nil), Events(ch).Send); err == nil {
 		t.Fatal("expected marshal error")
 	}
 }
@@ -160,7 +156,10 @@ func TestWriteSSEResponse_UnsupportedWriter(t *testing.T) {
 	w := &bareWriter{header: make(http.Header)}
 	ch := make(chan Event, 1)
 	close(ch)
-	if err := writeSSEResponse(w, httptest.NewRequest(http.MethodGet, "/events", nil), SSE{Events: ch}); !errors.Is(err, render.ErrStreamingUnsupported) {
+	if err := writeSSEResponse(w, httptest.NewRequest(http.MethodGet, "/events", nil), Events(ch)); !errors.Is(
+		err,
+		render.ErrStreamingUnsupported,
+	) {
 		t.Fatalf("expected ErrStreamingUnsupported, got %v", err)
 	}
 }
@@ -175,41 +174,32 @@ func (w *bareWriter) Write(b []byte) (int, error) {
 }
 func (w *bareWriter) WriteHeader(int) {}
 
-func TestHandleResponseWriteError_UnwrapsCommittedWriter(t *testing.T) {
-	sentinel := errors.New("write failed")
+func TestWriteFailureDoesNotRenderSecondResponse(t *testing.T) {
+	w := newTrackingWriter()
+	w.failWrite = true
 	var observed error
-	handlerCalled := false
-	app := New(WithErrorHandler(func(http.ResponseWriter, *http.Request, error) {
-		handlerCalled = true
-	}))
-	app.AddErrorObserver(func(_ context.Context, err error) { observed = err })
-
-	inner := &committedWriter{trackingWriter: newTrackingWriter(), committed: true}
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	handleResponseWriteError(app, &unwrappingWriter{inner: inner}, req, sentinel)
-
-	if !errors.Is(observed, sentinel) {
-		t.Fatalf("expected observer to receive sentinel, got %v", observed)
+	api, err := Build(
+		Config{ObserveError: func(_ context.Context, e error) { observed = e }},
+		Get("/", func(context.Context, struct{}) (int, error) { return 1, nil }),
+	)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if handlerCalled {
-		t.Fatal("error handler must not run for a committed response")
-	}
-
-	// Uncommitted through the same wrapper chain: error handler runs.
-	handlerCalled = false
-	observed = nil
-	inner.committed = false
-	handleResponseWriteError(app, &unwrappingWriter{inner: inner}, req, sentinel)
-	if !handlerCalled || !errors.Is(observed, sentinel) {
-		t.Fatalf("expected uncommitted handling, handlerCalled=%v observed=%v", handlerCalled, observed)
+	api.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if !errors.Is(observed, w.writeErr) || w.status != 200 ||
+		w.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("status=%d headers=%v err=%v", w.status, w.Header(), observed)
 	}
 }
 
 func TestJSONHandler_MarshalFailureReturns500(t *testing.T) {
-	app := New()
-	if err := Get(app, "/bad", func(context.Context, struct{}) (struct{ Ch chan int }, error) {
-		return struct{ Ch chan int }{Ch: make(chan int)}, nil
-	}); err != nil {
+	app, err := Build(
+		Config{},
+		Get("/bad", func(context.Context, struct{}) (struct{ Ch chan int }, error) {
+			return struct{ Ch chan int }{Ch: make(chan int)}, nil
+		}),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()

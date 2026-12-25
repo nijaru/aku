@@ -3,7 +3,6 @@ package aku
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -19,23 +18,8 @@ import (
 // Handler is the canonical typed handler signature.
 type Handler[In any, Out any] func(context.Context, In) (Out, error)
 
-// Router is the interface implemented by App and Group for route registration.
-type Router interface {
-	Handle(method, pattern string, handler http.Handler, route *Route) error
-	HandleHTTP(method, pattern string, handler http.Handler, opts ...RouteOption) error
-	Metrics(pattern string, handler http.Handler, opts ...RouteOption) error
-	App() *App
-	Prefix() string
-	Middleware() []func(http.Handler) http.Handler
-	Static(prefix, root string, opts ...RouteOption) error
-	StaticFS(prefix string, fs http.FileSystem, opts ...RouteOption) error
-}
-
-// requestPlan compiles input extraction once at registration and owns the
-// pooled input, bind-config snapshot, and custom validation messages for a
-// route. bindAndValidate runs extraction and struct validation before the
-// caller invokes its handler; route construction and auth registration stay
-// with the caller.
+// requestPlan owns the compiled extractor, validation policy, and scratch
+// storage shared by HTTP requests or WebSocket handshakes for one endpoint.
 type requestPlan[In any] struct {
 	validator      Validator
 	extractor      bind.Extractor[In]
@@ -68,13 +52,16 @@ var (
 	}
 )
 
-func newRequestPlan[In any](app *App, mediaTypes []string) *requestPlan[In] {
-	extractor, schema := bind.CompilerWithJSONMediaTypes[In](mediaTypes)
+func newRequestPlan[In any](app *policy, mediaTypes []string) (*requestPlan[In], error) {
+	extractor, schema, err := bind.Compile[In](mediaTypes)
+	if err != nil {
+		return nil, err
+	}
 	plan := &requestPlan[In]{
-		validator:      app.validatorSnapshot(),
+		validator:      app.validator,
 		extractor:      extractor,
 		schema:         schema,
-		bindConfig:     app.bindConfigSnapshot(),
+		bindConfig:     app.bindConfig,
 		customMessages: bind.GetCustomMessages(reflect.TypeFor[In]()),
 	}
 	plan.pool.New = func() any {
@@ -84,7 +71,7 @@ func newRequestPlan[In any](app *App, mediaTypes []string) *requestPlan[In] {
 			val: reflect.ValueOf(ptr).Elem(),
 		}
 	}
-	return plan
+	return plan, nil
 }
 
 func (p *requestPlan[In]) acquire() *pooledRequest[In] {
@@ -100,7 +87,7 @@ func (p *requestPlan[In]) release(pooled *pooledRequest[In]) {
 // bindAndValidate extracts and validates the request. On failure it writes
 // the mapped error response. The handler receives its own input value.
 func (p *requestPlan[In]) bindAndValidate(
-	app *App,
+	app *policy,
 	w http.ResponseWriter,
 	r *http.Request,
 	labels requestFailureLabels,
@@ -131,7 +118,13 @@ func (p *requestPlan[In]) bindAndValidate(
 }
 
 // writeBindError maps extraction errors to the shared error responses.
-func writeBindError(app *App, w http.ResponseWriter, r *http.Request, err error, extractionTitle string) {
+func writeBindError(
+	app *policy,
+	w http.ResponseWriter,
+	r *http.Request,
+	err error,
+	extractionTitle string,
+) {
 	if bindErr, ok := errors.AsType[*bind.BindError](err); ok {
 		_, isMaxBytes := errors.AsType[*http.MaxBytesError](bindErr.Err)
 		switch {
@@ -178,175 +171,138 @@ func wrapHandler(handler http.Handler, middleware []func(http.Handler) http.Hand
 	return finalHandler
 }
 
-// Get registers a new GET route on the router.
+// Get declares a GET route.
 func Get[In any, Out any](
-	r Router,
 	pattern string,
 	handler Handler[In, Out],
 	opts ...RouteOption,
-) error {
-	return register(r, http.MethodGet, pattern, handler, opts...)
+) Route {
+	return register(http.MethodGet, pattern, handler, opts...)
 }
 
-// Post registers a new POST route on the router.
+// Post declares a POST route.
 func Post[In any, Out any](
-	r Router,
 	pattern string,
 	handler Handler[In, Out],
 	opts ...RouteOption,
-) error {
-	return register(r, http.MethodPost, pattern, handler, opts...)
+) Route {
+	return register(http.MethodPost, pattern, handler, opts...)
 }
 
-// Put registers a new PUT route on the router.
+// Put declares a PUT route.
 func Put[In any, Out any](
-	r Router,
 	pattern string,
 	handler Handler[In, Out],
 	opts ...RouteOption,
-) error {
-	return register(r, http.MethodPut, pattern, handler, opts...)
+) Route {
+	return register(http.MethodPut, pattern, handler, opts...)
 }
 
-// Patch registers a new PATCH route on the router.
+// Patch declares a PATCH route.
 func Patch[In any, Out any](
-	r Router,
 	pattern string,
 	handler Handler[In, Out],
 	opts ...RouteOption,
-) error {
-	return register(r, http.MethodPatch, pattern, handler, opts...)
+) Route {
+	return register(http.MethodPatch, pattern, handler, opts...)
 }
 
-// Delete registers a new DELETE route on the router.
+// Delete declares a DELETE route.
 func Delete[In any, Out any](
-	r Router,
 	pattern string,
 	handler Handler[In, Out],
 	opts ...RouteOption,
-) error {
-	return register(r, http.MethodDelete, pattern, handler, opts...)
+) Route {
+	return register(http.MethodDelete, pattern, handler, opts...)
 }
 
-// Options registers a new OPTIONS route on the router.
+// Options declares an OPTIONS route.
 func Options[In any, Out any](
-	r Router,
 	pattern string,
 	handler Handler[In, Out],
 	opts ...RouteOption,
-) error {
-	return register(r, http.MethodOptions, pattern, handler, opts...)
+) Route {
+	return register(http.MethodOptions, pattern, handler, opts...)
 }
 
-// register registers a new route with the router.
+// register declares a route with the router.
 func register[In any, Out any](
-	r Router,
 	method, pattern string,
 	handler Handler[In, Out],
 	opts ...RouteOption,
-) error {
-	app := r.App()
-	meta := defaultRouteMeta()
-	if handler == nil {
-		return errors.New("handler must not be nil")
-	}
-	if err := bind.Validate[In](); err != nil {
-		return err
-	}
+) Route {
+	return Route{func(r scope) error {
+		app := r.policy
 
-	for _, opt := range opts {
-		opt(&meta)
-	}
-	if meta.openapiError != nil {
-		return meta.openapiError
-	}
-	requestMediaTypes, err := normalizeMediaTypes(meta.requestMediaTypes)
-	if err != nil {
-		return err
-	}
-	responseMediaType, err := normalizeMediaType(meta.responseMediaType)
-	if err != nil {
-		return err
-	}
-	if meta.openapi != nil && len(meta.openapi.Responses) == 0 {
-		return errors.New("OpenAPI operation must define at least one response")
-	}
-
-	plan := newRequestPlan[In](app, requestMediaTypes)
-
-	// Compile the response plan once at startup. Plain outputs remain JSON;
-	// tagged output structs opt into explicit HTTP metadata.
-	responsePlan, err := compileResponse[Out](meta.status, responseMediaType)
-	if err != nil {
-		return err
-	}
-
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		in, ok := plan.bindAndValidate(app, w, r, httpRequestLabels)
-		if !ok {
-			return
+		if handler == nil {
+			return errors.New("handler must not be nil")
 		}
 
-		out, err := handler(r.Context(), in)
+		meta, err := compileMeta(opts)
 		if err != nil {
-			handleError(app, w, r, err)
-			return
+			return err
+		}
+		plan, err := newRequestPlan[In](app, meta.requestMediaTypes)
+		if err != nil {
+			return err
 		}
 
-		if err := responsePlan.write(w, r, out); err != nil {
-			handleResponseWriteError(app, w, r, err)
+		// Compile the response plan once at startup. Plain outputs remain JSON;
+		// tagged output structs opt into explicit HTTP metadata.
+		responsePlan, err := compileResponse[Out](meta.status, meta.responseMediaType)
+		if err != nil {
+			return err
 		}
-	})
 
-	route := meta.route(method, r.Prefix()+pattern, plan.schema, responsePlan.descriptor())
-	return registerEndpoint(r, pattern, h, meta, route)
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			in, ok := plan.bindAndValidate(app, w, r, httpRequestLabels)
+			if !ok {
+				return
+			}
+
+			out, err := handler(r.Context(), in)
+			if err != nil {
+				handleError(app, w, r, err)
+				return
+			}
+
+			if err := responsePlan.write(w, r, out); err != nil {
+				handleResponseWriteError(app, w, r, err)
+			}
+		})
+
+		route := meta.route(method, r.prefix+pattern, plan.schema, responsePlan.descriptor())
+		return registerEndpoint(r, h, meta, route)
+	}}
 }
 
-func registerEndpoint(r Router, pattern string, h http.Handler, meta routeMeta, route *Route) error {
+func registerEndpoint(r scope, h http.Handler, meta routeMeta, route *Operation) error {
 	if err := bind.ValidatePathPattern(route.Pattern, route.Schema); err != nil {
 		return err
 	}
-	handler := wrapHandler(wrapHandler(h, meta.middleware), r.Middleware())
-	return registerRoute(r, route.Method, pattern, handler, route)
+	return r.mount(route.Method+" "+route.Pattern, wrapHandler(h, meta.middleware), route)
 }
 
-func registerRoute(
-	r Router,
-	method, pattern string,
-	handler http.Handler,
-	route *Route,
-) (err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("register %s route %q: %v", method, pattern, recovered)
-		}
-	}()
-	return r.Handle(method, pattern, handler, route)
-}
-
-func handleError(app *App, w http.ResponseWriter, r *http.Request, err error) {
-	app.mu.RLock()
-	errorHandler := app.errorHandler
-	app.mu.RUnlock()
-
+func handleError(app *policy, w http.ResponseWriter, r *http.Request, err error) {
 	app.observeError(r.Context(), err)
-
-	if errorHandler != nil {
-		errorHandler(w, r, err)
-		return
+	if app.mapError != nil {
+		if mapped := app.mapError(r.Context(), err); mapped != nil {
+			err = mapped
+		}
 	}
-
 	prob, ok := errors.AsType[*problem.Details](err)
 	if !ok {
 		if size, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			prob = problem.PayloadTooLarge("request body exceeds maximum allowed size of " + bytesize.HumanBytes(size.Limit))
+			prob = problem.PayloadTooLarge(
+				"request body exceeds maximum allowed size of " + bytesize.HumanBytes(size.Limit),
+			)
 		} else {
 			prob = problem.InternalServerError("internal server error")
 		}
 	}
 	if writeErr := render.Problem(w, prob.Status, prob); writeErr != nil {
 		app.observeError(r.Context(), writeErr)
-		if !responseCommitted(w) {
+		if _, committed := errors.AsType[*render.CommittedError](writeErr); !committed {
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		}
 	}

@@ -11,8 +11,8 @@ import (
 	openapiapi "github.com/nijaru/aku/openapi"
 )
 
-// Route represents a registered route and its metadata.
-type Route struct {
+// Operation represents a registered route and its metadata.
+type Operation struct {
 	Method         string
 	Pattern        string
 	Status         int
@@ -30,21 +30,6 @@ type Route struct {
 	openapiPatches []openapiapi.OperationPatch
 }
 
-func (r *Route) GetMethod() string      { return r.Method }
-func (r *Route) GetPattern() string     { return r.Pattern }
-func (r *Route) GetStatus() int         { return r.Status }
-func (r *Route) GetSummary() string     { return r.Summary }
-func (r *Route) GetDescription() string { return r.Description }
-func (r *Route) GetOperationID() string { return r.OperationID }
-func (r *Route) GetDeprecated() bool    { return r.Deprecated }
-func (r *Route) GetInternal() bool      { return r.Internal }
-func (r *Route) GetTags() []string      { return slices.Clone(r.Tags) }
-func (r *Route) GetSecurity() []map[string][]string {
-	return cloneSecurity(r.Security)
-}
-func (r *Route) GetSchema() *RequestSchema   { return r.Schema }
-func (r *Route) GetOutputType() reflect.Type { return r.OutputType }
-
 func cloneSecurity(security []map[string][]string) []map[string][]string {
 	if security == nil {
 		return nil
@@ -59,7 +44,7 @@ func cloneSecurity(security []map[string][]string) []map[string][]string {
 	return clone
 }
 
-func cloneRoute(route *Route) *Route {
+func cloneRoute(route *Operation) *Operation {
 	if route == nil {
 		return nil
 	}
@@ -326,8 +311,12 @@ func cloneOpenAPIExample(example any) any {
 	return clone
 }
 
-func (m routeMeta) route(method, pattern string, schema *RequestSchema, response contract.Response) *Route {
-	security := m.security
+func (m routeMeta) route(
+	method, pattern string,
+	schema *RequestSchema,
+	response contract.Response,
+) *Operation {
+	security := cloneSecurity(m.security)
 	if len(security) == 0 && schema != nil {
 		required := make(map[string][]string)
 		for _, auth := range schema.Auth {
@@ -340,7 +329,7 @@ func (m routeMeta) route(method, pattern string, schema *RequestSchema, response
 			security = []map[string][]string{required}
 		}
 	}
-	return &Route{
+	return &Operation{
 		Method: method, Pattern: pattern, Status: response.Status,
 		Summary: m.summary, Description: m.description, OperationID: m.operationID,
 		Deprecated: m.deprecated, Internal: m.internal, Tags: m.tags, Security: security,
@@ -350,7 +339,7 @@ func (m routeMeta) route(method, pattern string, schema *RequestSchema, response
 }
 
 // operation projects a detached route snapshot into the OpenAPI generator.
-func (r *Route) operation() *contract.Operation {
+func (r *Operation) operation() *contract.Operation {
 	return &contract.Operation{
 		Method: r.Method, Pattern: r.Pattern, Status: r.Status,
 		Summary: r.Summary, Description: r.Description, OperationID: r.OperationID,

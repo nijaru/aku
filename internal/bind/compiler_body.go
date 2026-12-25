@@ -67,10 +67,16 @@ func compileBody(
 		}
 
 		section := v.Field(sectionIdx)
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		if cfg != nil && cfg.StrictJSON {
-			decoder.DisallowUnknownFields()
+		// The bounded body is already in memory. Unmarshal checks the whole
+		// input, including trailing data, without a second decoder buffer.
+		if cfg == nil || !cfg.StrictJSON {
+			if err := json.Unmarshal(data, section.Addr().Interface()); err != nil {
+				return &BindError{Source: "body", Err: err}
+			}
+			return nil
 		}
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(section.Addr().Interface()); err != nil {
 			return &BindError{Source: "body", Err: err}
 		}

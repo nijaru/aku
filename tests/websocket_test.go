@@ -25,11 +25,7 @@ type WSMessage struct {
 }
 
 func TestWebsocket(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.Logger)
-
-	aku.WS(
-		app,
+	app := mustBuild(t, aku.Config{}, aku.With(middleware.Logger, aku.WS(
 		"/chat",
 		func(ctx context.Context, in WSHandshake, ws *aku.Websocket[WSMessage]) error {
 			if in.Query.Token != "secret" {
@@ -46,7 +42,7 @@ func TestWebsocket(t *testing.T) {
 				}
 			}
 		},
-	)
+	)))
 
 	srv := httptest.NewServer(app)
 	defer srv.Close()
@@ -92,7 +88,6 @@ func TestWebsocket(t *testing.T) {
 }
 
 func TestWebsocketAuthAppearsInOpenAPI(t *testing.T) {
-	app := aku.New()
 	type In struct {
 		Auth struct {
 			Token auth.Bearer
@@ -100,11 +95,13 @@ func TestWebsocketAuthAppearsInOpenAPI(t *testing.T) {
 		}
 	}
 
-	if err := aku.WS(app, "/chat", func(ctx context.Context, in In, ws *aku.Websocket[WSMessage]) error {
-		return nil
-	}); err != nil {
-		t.Fatalf("unexpected registration error: %v", err)
-	}
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.WS("/chat", func(ctx context.Context, in In, ws *aku.Websocket[WSMessage]) error {
+			return nil
+		}),
+	)
 
 	doc := app.OpenAPIDocument("Chat API", "1.0.0")
 	scheme, ok := doc.Components.SecuritySchemes["Token"]
@@ -130,18 +127,19 @@ func TestWebsocketAuthAppearsInOpenAPI(t *testing.T) {
 }
 
 func TestWebsocketAuthFailureIsUnauthorized(t *testing.T) {
-	app := aku.New()
 	type In struct {
 		Auth struct {
 			Token auth.Bearer
 		}
 	}
 
-	if err := aku.WS(app, "/chat", func(ctx context.Context, in In, ws *aku.Websocket[WSMessage]) error {
-		return nil
-	}); err != nil {
-		t.Fatalf("unexpected registration error: %v", err)
-	}
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.WS("/chat", func(ctx context.Context, in In, ws *aku.Websocket[WSMessage]) error {
+			return nil
+		}),
+	)
 
 	srv := httptest.NewServer(app)
 	defer srv.Close()
@@ -163,20 +161,18 @@ func TestWebsocketAuthFailureIsUnauthorized(t *testing.T) {
 }
 
 func TestWebsocketRejectsMismatchedPathBinding(t *testing.T) {
-	app := aku.New()
 	type In struct {
 		Path struct {
 			ID string `path:"other"`
 		}
 	}
 
-	err := aku.WS(
-		app,
+	_, err := aku.Build(aku.Config{}, aku.WS(
 		"/chat/{id}",
 		func(ctx context.Context, in In, ws *aku.Websocket[WSMessage]) error {
 			return nil
 		},
-	)
+	))
 	if err == nil || !strings.Contains(err.Error(), "no matching path binding") {
 		t.Fatalf("expected websocket path binding error, got %v", err)
 	}

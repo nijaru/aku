@@ -8,8 +8,6 @@ import (
 )
 
 func TestOpenAPI_Examples(t *testing.T) {
-	app := aku.New()
-
 	type ExampleRequest struct {
 		Query struct {
 			Search string `query:"search" example:"gopher"`
@@ -21,9 +19,14 @@ func TestOpenAPI_Examples(t *testing.T) {
 		}
 	}
 
-	aku.Post(app, "/example", func(ctx context.Context, in ExampleRequest) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	app, err := aku.Build(aku.Config{},
+		aku.Post("/example", func(ctx context.Context, in ExampleRequest) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	doc := app.OpenAPIDocument("Example API", "1.0.0")
 	path := doc.Paths["/example"]["post"]

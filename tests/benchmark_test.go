@@ -37,8 +37,7 @@ func benchHandler(ctx context.Context, in BenchInput) (BenchOutput, error) {
 
 // BenchmarkAku measures the full Aku pipeline: routing, extraction, validation, and rendering.
 func BenchmarkAku(b *testing.B) {
-	app := aku.New()
-	aku.Get(app, "/test/{id}", benchHandler)
+	app := mustBuild(b, aku.Config{}, aku.Get("/test/{id}", benchHandler))
 
 	req := httptest.NewRequest(http.MethodGet, "/test/123?filter=active&page=1", nil)
 	w := newBenchmarkResponseWriter()
@@ -53,8 +52,7 @@ func BenchmarkAku(b *testing.B) {
 
 // BenchmarkAkuParallel measures the Aku pipeline under concurrent load.
 func BenchmarkAkuParallel(b *testing.B) {
-	app := aku.New()
-	aku.Get(app, "/test/{id}", benchHandler)
+	app := mustBuild(b, aku.Config{}, aku.Get("/test/{id}", benchHandler))
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -70,16 +68,14 @@ func BenchmarkAkuParallel(b *testing.B) {
 
 // BenchmarkAkuHandleHTTP measures the "escape hatch" for standard handlers.
 func BenchmarkAkuHandleHTTP(b *testing.B) {
-	app := aku.New()
-	app.HandleHTTP(
-		http.MethodGet,
-		"/test/{id}",
+	app := mustBuild(b, aku.Config{}, aku.Handle(
+		"GET /test/{id}",
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte("ok"))
 		}),
 		aku.WithSummary("benchmark handler"),
-	)
+	))
 
 	req := httptest.NewRequest(http.MethodGet, "/test/123", nil)
 	w := newBenchmarkResponseWriter()

@@ -11,17 +11,20 @@ import (
 )
 
 func TestOpenAPIContextLeaking(t *testing.T) {
-	app := aku.New()
-
 	type ContextIn struct {
 		Ctx struct {
 			User string `ctx:"user"`
 		}
 	}
 
-	aku.Get(app, "/context", func(ctx context.Context, in ContextIn) (string, error) {
-		return in.Ctx.User, nil
-	})
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/context", func(ctx context.Context, in ContextIn) (string, error) {
+			return in.Ctx.User, nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	doc := app.OpenAPIDocument("Context API", "1.0.0")
 	path, ok := doc.Paths["/context"]
@@ -38,8 +41,6 @@ func TestOpenAPIContextLeaking(t *testing.T) {
 }
 
 func TestContextEnforcement(t *testing.T) {
-	app := aku.New()
-
 	type User struct {
 		Name string
 	}
@@ -56,16 +57,20 @@ func TestContextEnforcement(t *testing.T) {
 		}
 	}
 
-	aku.Get(app, "/required", func(ctx context.Context, in RequiredIn) (string, error) {
-		return in.Ctx.User.Name, nil
-	})
-
-	aku.Get(app, "/optional", func(ctx context.Context, in OptionalIn) (string, error) {
-		if in.Ctx.User == nil {
-			return "none", nil
-		}
-		return in.Ctx.User.Name, nil
-	})
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/required", func(ctx context.Context, in RequiredIn) (string, error) {
+			return in.Ctx.User.Name, nil
+		}),
+		aku.Get("/optional", func(ctx context.Context, in OptionalIn) (string, error) {
+			if in.Ctx.User == nil {
+				return "none", nil
+			}
+			return in.Ctx.User.Name, nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	t.Run("required missing", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/required", nil)

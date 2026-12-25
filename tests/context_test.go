@@ -24,14 +24,16 @@ type CtxInput struct {
 }
 
 func TestContextInjection(t *testing.T) {
-	app := aku.New()
-
-	aku.Get(app, "/context", func(ctx context.Context, in CtxInput) (string, error) {
-		if in.Ctx.User == nil {
-			return "no user", nil
-		}
-		return in.Ctx.User.Name, nil
-	})
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/context", func(ctx context.Context, in CtxInput) (string, error) {
+			if in.Ctx.User == nil {
+				return "no user", nil
+			}
+			return in.Ctx.User.Name, nil
+		}),
+	)
 
 	t.Run("with user in context", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/context", nil)

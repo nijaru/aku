@@ -9,18 +9,16 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
-
-	"github.com/nijaru/aku"
 )
 
 // Tester provides a fluent API for testing Aku applications.
 type Tester struct {
 	t   testing.TB
-	app *aku.App
+	app http.Handler
 }
 
 // Test creates a new Tester for the given app.
-func Test(t testing.TB, app *aku.App) *Tester {
+func Test(t testing.TB, app http.Handler) *Tester {
 	return &Tester{t: t, app: app}
 }
 

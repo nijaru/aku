@@ -1,4 +1,4 @@
-package aku
+package aku_test
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	root "github.com/nijaru/aku"
+	"github.com/nijaru/aku"
 )
 
 type valueWithPointerReader struct {
@@ -24,21 +24,22 @@ type createdResponse struct {
 	Status   int         `status:""`
 	Location string      `          header:"Location"`
 	Session  http.Cookie `                            cookie:""`
-	Body     root.HTML   `                                      body:""`
+	Body     aku.HTML    `                                      body:""`
 }
 
 func TestStructuredResponseWritesMetadataAndBody(t *testing.T) {
-	app := root.New()
-	if err := root.Post(app, "/items", func(context.Context, struct{}) (createdResponse, error) {
-		return createdResponse{
-			Status:   http.StatusCreated,
-			Location: "/items/1",
-			Session:  http.Cookie{Name: "session", Value: "new"},
-			Body:     "<h1>created</h1>",
-		}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Post("/items", func(context.Context, struct{}) (createdResponse, error) {
+			return createdResponse{
+				Status:   http.StatusCreated,
+				Location: "/items/1",
+				Session:  http.Cookie{Name: "session", Value: "new"},
+				Body:     "<h1>created</h1>",
+			}, nil
+		}),
+	)
 
 	recorder := httptest.NewRecorder()
 	app.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/items", nil))
@@ -64,7 +65,7 @@ func TestBuiltInResponseKinds(t *testing.T) {
 	tests := []struct {
 		name        string
 		path        string
-		register    func(*root.App) error
+		route       aku.Route
 		status      int
 		contentType string
 		body        string
@@ -72,11 +73,9 @@ func TestBuiltInResponseKinds(t *testing.T) {
 		{
 			name: "text",
 			path: "/text",
-			register: func(app *root.App) error {
-				return root.Get(app, "/text", func(context.Context, struct{}) (root.Text, error) {
-					return "hello", nil
-				})
-			},
+			route: aku.Get("/text", func(context.Context, struct{}) (aku.Text, error) {
+				return "hello", nil
+			}),
 			status:      http.StatusOK,
 			contentType: "text/plain; charset=utf-8",
 			body:        "hello",
@@ -84,11 +83,9 @@ func TestBuiltInResponseKinds(t *testing.T) {
 		{
 			name: "bytes",
 			path: "/bytes",
-			register: func(app *root.App) error {
-				return root.Get(app, "/bytes", func(context.Context, struct{}) (root.Bytes, error) {
-					return []byte("raw"), nil
-				})
-			},
+			route: aku.Get("/bytes", func(context.Context, struct{}) (aku.Bytes, error) {
+				return []byte("raw"), nil
+			}),
 			status:      http.StatusOK,
 			contentType: "application/octet-stream",
 			body:        "raw",
@@ -96,33 +93,25 @@ func TestBuiltInResponseKinds(t *testing.T) {
 		{
 			name: "redirect",
 			path: "/redirect",
-			register: func(app *root.App) error {
-				return root.Get(
-					app,
-					"/redirect",
-					func(context.Context, struct{}) (root.Redirect, error) {
-						return root.Redirect{
-							Location: "/target",
-							Status:   http.StatusTemporaryRedirect,
-						}, nil
-					},
-				)
-			},
+			route: aku.Get("/redirect",
+				func(context.Context, struct{}) (aku.Redirect, error) {
+					return aku.Redirect{
+						Location: "/target",
+						Status:   http.StatusTemporaryRedirect,
+					}, nil
+				},
+			),
 			status: http.StatusTemporaryRedirect,
 			body:   "<a href=\"/target\">Temporary Redirect</a>.\n\n",
 		},
 		{
 			name: "no content",
 			path: "/empty",
-			register: func(app *root.App) error {
-				return root.Get(
-					app,
-					"/empty",
-					func(context.Context, struct{}) (root.NoContent, error) {
-						return root.NoContent{}, nil
-					},
-				)
-			},
+			route: aku.Get("/empty",
+				func(context.Context, struct{}) (aku.NoContent, error) {
+					return aku.NoContent{}, nil
+				},
+			),
 			status: http.StatusNoContent,
 			body:   "",
 		},
@@ -130,10 +119,7 @@ func TestBuiltInResponseKinds(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			app := root.New()
-			if err := test.register(app); err != nil {
-				t.Fatal(err)
-			}
+			app := mustBuild(t, aku.Config{}, test.route)
 			recorder := httptest.NewRecorder()
 			app.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, test.path, nil))
 			if recorder.Code != test.status {
@@ -154,20 +140,15 @@ func TestBuiltInResponseKinds(t *testing.T) {
 }
 
 func TestFileResponseUsesServeContent(t *testing.T) {
-	app := root.New()
-	if err := root.Get(
-		app,
-		"/download",
-		func(context.Context, struct{}) (root.FileResponse, error) {
-			return root.FileResponse{
+	app := mustBuild(t, aku.Config{}, aku.Get("/download",
+		func(context.Context, struct{}) (aku.FileResponse, error) {
+			return aku.FileResponse{
 				Content:     strings.NewReader("file contents"),
 				Name:        "report.txt",
 				ContentType: "text/plain; charset=utf-8",
 			}, nil
 		},
-	); err != nil {
-		t.Fatal(err)
-	}
+	))
 
 	recorder := httptest.NewRecorder()
 	app.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/download", nil))
@@ -183,12 +164,13 @@ func TestFileResponseUsesServeContent(t *testing.T) {
 }
 
 func TestNoContentCanSelectItsStatus(t *testing.T) {
-	app := root.New()
-	if err := root.Get(app, "/reset", func(context.Context, struct{}) (root.NoContent, error) {
-		return root.NoContent{Status: http.StatusResetContent}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/reset", func(context.Context, struct{}) (aku.NoContent, error) {
+			return aku.NoContent{Status: http.StatusResetContent}, nil
+		}),
+	)
 
 	recorder := httptest.NewRecorder()
 	app.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/reset", nil))
@@ -198,16 +180,11 @@ func TestNoContentCanSelectItsStatus(t *testing.T) {
 }
 
 func TestValueWithPointerReaderMethodRemainsJSON(t *testing.T) {
-	app := root.New()
-	if err := root.Get(
-		app,
-		"/value-reader",
+	app := mustBuild(t, aku.Config{}, aku.Get("/value-reader",
 		func(context.Context, struct{}) (valueWithPointerReader, error) {
 			return valueWithPointerReader{Payload: "json"}, nil
 		},
-	); err != nil {
-		t.Fatal(err)
-	}
+	))
 
 	recorder := httptest.NewRecorder()
 	app.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/value-reader", nil))

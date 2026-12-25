@@ -1,4 +1,4 @@
-package aku
+package aku_test
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	root "github.com/nijaru/aku"
+	"github.com/nijaru/aku"
 )
 
 func TestCookieBinding(t *testing.T) {
@@ -16,12 +16,13 @@ func TestCookieBinding(t *testing.T) {
 		}
 	}
 
-	app := root.New()
-	if err := root.Get(app, "/session", func(_ context.Context, in request) (string, error) {
-		return in.Cookie.Session, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/session", func(_ context.Context, in request) (string, error) {
+			return in.Cookie.Session, nil
+		}),
+	)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/session", nil)
@@ -42,12 +43,13 @@ func TestMissingRequiredCookieIsValidationError(t *testing.T) {
 		}
 	}
 
-	app := root.New()
-	if err := root.Get(app, "/session", func(context.Context, request) (struct{}, error) {
-		return struct{}{}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/session", func(context.Context, request) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+	)
 
 	recorder := httptest.NewRecorder()
 	app.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/session", nil))

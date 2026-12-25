@@ -27,14 +27,14 @@ func vendorHandler(_ context.Context, in vendorRequest) (vendorResponse, error) 
 }
 
 func TestCustomJSONMediaTypesShareRuntimeAndOpenAPIContract(t *testing.T) {
-	app := aku.New()
-	if err := aku.Post(
-		app,
-		"/vendor",
-		vendorHandler,
-		aku.WithJSONRequestMediaTypes("application/vnd.aku"),
-		aku.WithResponseMediaType("application/vnd.aku+json"),
-	); err != nil {
+	app, err := aku.Build(aku.Config{},
+		aku.Post("/vendor",
+			vendorHandler,
+			aku.WithJSONRequestMediaTypes("application/vnd.aku"),
+			aku.WithResponseMediaType("application/vnd.aku+json"),
+		),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -88,10 +88,12 @@ func TestOpenAPIPatchAddsDocumentationWithoutReplacingGeneratedContract(t *testi
 		},
 	}
 
-	app := aku.New()
-	if err := aku.Get(app, "/admin", func(context.Context, struct{}) (vendorResponse, error) {
-		return vendorResponse{Message: "ok"}, nil
-	}, aku.WithOpenAPIPatch(patch)); err != nil {
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/admin", func(context.Context, struct{}) (vendorResponse, error) {
+			return vendorResponse{Message: "ok"}, nil
+		}, aku.WithOpenAPIPatch(patch)),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 	example["reason"] = "mutated"
@@ -122,18 +124,17 @@ func TestOpenAPIPatchAddsDocumentationWithoutReplacingGeneratedContract(t *testi
 }
 
 func TestOpenAPIRejectsUnsupportedExamples(t *testing.T) {
-	app := aku.New()
-	err := app.HandleHTTP(
-		http.MethodGet,
-		"/invalid-example",
-		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
-		aku.WithOpenAPIOperation(openapi.Operation{
-			Responses: map[string]openapi.Response{
-				"200": {Content: map[string]openapi.MediaType{
-					"application/json": {Schema: openapi.Schema{Example: func() {}}},
-				}},
-			},
-		}),
+	_, err := aku.Build(aku.Config{},
+		aku.Handle("GET /invalid-example",
+			http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+			aku.WithOpenAPIOperation(openapi.Operation{
+				Responses: map[string]openapi.Response{
+					"200": {Content: map[string]openapi.MediaType{
+						"application/json": {Schema: openapi.Schema{Example: func() {}}},
+					}},
+				},
+			}),
+		),
 	)
 	if err == nil {
 		t.Fatal("expected unsupported OpenAPI example to be rejected")
@@ -143,14 +144,13 @@ func TestOpenAPIRejectsUnsupportedExamples(t *testing.T) {
 func TestCustomMediaTypeValidation(t *testing.T) {
 	for _, mediaType := range []string{"application/*", "json"} {
 		t.Run(mediaType, func(t *testing.T) {
-			app := aku.New()
-			err := aku.Get(
-				app,
-				"/invalid-media",
-				func(context.Context, struct{}) (vendorResponse, error) {
-					return vendorResponse{}, nil
-				},
-				aku.WithResponseMediaType(mediaType),
+			_, err := aku.Build(aku.Config{},
+				aku.Get("/invalid-media",
+					func(context.Context, struct{}) (vendorResponse, error) {
+						return vendorResponse{}, nil
+					},
+					aku.WithResponseMediaType(mediaType),
+				),
 			)
 			if err == nil {
 				t.Fatal("expected invalid response media type to be rejected")
@@ -162,18 +162,17 @@ func TestCustomMediaTypeValidation(t *testing.T) {
 func TestOpenAPIRejectsRecursiveSchemas(t *testing.T) {
 	schema := openapi.Schema{Type: "object"}
 	schema.AdditionalProperties = &schema
-	app := aku.New()
-	err := app.HandleHTTP(
-		http.MethodGet,
-		"/recursive-schema",
-		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
-		aku.WithOpenAPIOperation(openapi.Operation{
-			Responses: map[string]openapi.Response{
-				"200": {Content: map[string]openapi.MediaType{
-					"application/json": {Schema: schema},
-				}},
-			},
-		}),
+	_, err := aku.Build(aku.Config{},
+		aku.Handle("GET /recursive-schema",
+			http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+			aku.WithOpenAPIOperation(openapi.Operation{
+				Responses: map[string]openapi.Response{
+					"200": {Content: map[string]openapi.MediaType{
+						"application/json": {Schema: schema},
+					}},
+				},
+			}),
+		),
 	)
 	if err == nil {
 		t.Fatal("expected recursive OpenAPI schema to be rejected")
@@ -181,8 +180,10 @@ func TestOpenAPIRejectsRecursiveSchemas(t *testing.T) {
 }
 
 func TestNilRawHandlerIsRejected(t *testing.T) {
-	app := aku.New()
-	if err := app.HandleHTTP(http.MethodGet, "/nil", nil); err == nil {
+	_, err := aku.Build(aku.Config{},
+		aku.Handle("GET /nil", nil),
+	)
+	if err == nil {
 		t.Fatal("expected nil raw handler to be rejected")
 	}
 }
@@ -192,14 +193,13 @@ type structuredSSEResponse struct {
 }
 
 func TestCustomMediaTypeRejectsStructuredSSE(t *testing.T) {
-	app := aku.New()
-	err := aku.Get(
-		app,
-		"/sse",
-		func(context.Context, struct{}) (structuredSSEResponse, error) {
-			return structuredSSEResponse{}, nil
-		},
-		aku.WithResponseMediaType("application/vnd.aku.sse"),
+	_, err := aku.Build(aku.Config{},
+		aku.Get("/sse",
+			func(context.Context, struct{}) (structuredSSEResponse, error) {
+				return structuredSSEResponse{}, nil
+			},
+			aku.WithResponseMediaType("application/vnd.aku.sse"),
+		),
 	)
 	if err == nil {
 		t.Fatal("expected custom media type for structured SSE to be rejected")
@@ -211,18 +211,18 @@ type structuredStreamResponse struct {
 }
 
 func TestCustomMediaTypeAppliesToStructuredStream(t *testing.T) {
-	app := aku.New()
-	if err := aku.Get(
-		app,
-		"/stream",
-		func(context.Context, struct{}) (structuredStreamResponse, error) {
-			return structuredStreamResponse{Body: aku.Stream{
-				Reader:      strings.NewReader("stream"),
-				ContentType: "text/plain",
-			}}, nil
-		},
-		aku.WithResponseMediaType("application/vnd.aku.stream"),
-	); err != nil {
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/stream",
+			func(context.Context, struct{}) (structuredStreamResponse, error) {
+				return structuredStreamResponse{Body: aku.Stream{
+					Reader:      strings.NewReader("stream"),
+					ContentType: "text/plain",
+				}}, nil
+			},
+			aku.WithResponseMediaType("application/vnd.aku.stream"),
+		),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -237,15 +237,15 @@ func TestCustomMediaTypeAppliesToStructuredStream(t *testing.T) {
 }
 
 func TestRawResponseMediaTypeIsDocumentedAndDefaulted(t *testing.T) {
-	app := aku.New()
-	if err := app.HandleHTTP(
-		http.MethodGet,
-		"/raw",
-		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte("raw"))
-		}),
-		aku.WithResponseMediaType("application/vnd.aku.raw"),
-	); err != nil {
+	app, err := aku.Build(aku.Config{},
+		aku.Handle("GET /raw",
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("raw"))
+			}),
+			aku.WithResponseMediaType("application/vnd.aku.raw"),
+		),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 

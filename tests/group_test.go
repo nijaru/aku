@@ -10,24 +10,23 @@ import (
 )
 
 func TestGroup(t *testing.T) {
-	app := aku.New()
 	var order []string
 
-	v1 := app.Group("/v1", func(next http.Handler) http.Handler {
+	v1 := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			order = append(order, "v1")
 			next.ServeHTTP(w, r)
 		})
-	})
+	}
 
-	users := v1.Group("/users", func(next http.Handler) http.Handler {
+	users := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			order = append(order, "users")
 			next.ServeHTTP(w, r)
 		})
-	})
+	}
 
-	aku.Get(users, "/{id}", func(ctx context.Context, in struct {
+	getUser := aku.Get("/{id}", func(ctx context.Context, in struct {
 		Path struct {
 			ID string `path:"id"`
 		}
@@ -37,6 +36,9 @@ func TestGroup(t *testing.T) {
 		return map[string]string{"id": in.Path.ID}, nil
 	})
 
+	app := mustBuild(t, aku.Config{}, aku.Group("/v1", aku.With(v1,
+		aku.Group("/users", aku.With(users, getUser)),
+	)))
 	req := httptest.NewRequest(http.MethodGet, "/v1/users/123", nil)
 	rr := httptest.NewRecorder()
 
@@ -58,22 +60,21 @@ func TestGroup(t *testing.T) {
 }
 
 func TestGroupHandleHTTP(t *testing.T) {
-	app := aku.New()
 	var order []string
 
-	app.Use(func(next http.Handler) http.Handler {
+	global := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			order = append(order, "global")
 			next.ServeHTTP(w, r)
 		})
-	})
+	}
 
-	group := app.Group("/v1", func(next http.Handler) http.Handler {
+	group := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			order = append(order, "group")
 			next.ServeHTTP(w, r)
 		})
-	})
+	}
 
 	routeMW := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,9 +83,7 @@ func TestGroupHandleHTTP(t *testing.T) {
 		})
 	}
 
-	group.HandleHTTP(
-		http.MethodGet,
-		"/metrics",
+	metrics := aku.Handle("GET /metrics",
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			order = append(order, "handler")
 			w.WriteHeader(http.StatusNoContent)
@@ -93,6 +92,7 @@ func TestGroupHandleHTTP(t *testing.T) {
 		aku.WithStatus(http.StatusNoContent),
 	)
 
+	app := global(mustBuild(t, aku.Config{}, aku.Group("/v1", aku.With(group, metrics))))
 	req := httptest.NewRequest(http.MethodGet, "/v1/metrics", nil)
 	rr := httptest.NewRecorder()
 
@@ -113,13 +113,9 @@ func TestGroupHandleHTTP(t *testing.T) {
 	}
 }
 
-func TestGroupMiddlewareReturnsCopy(t *testing.T) {
-	middleware := func(next http.Handler) http.Handler { return next }
-	group := aku.New().Group("/v1", middleware)
-
-	got := group.Middleware()
-	got[0] = nil
-	if group.Middleware()[0] == nil {
-		t.Fatal("mutating Middleware result changed the group's middleware")
-	}
+func TestGroupSnapshotsChildren(t *testing.T) {
+	children := []aku.Route{aku.Handle("GET /ok", http.NotFoundHandler())}
+	group := aku.Group("/v1", children...)
+	children[0] = aku.Route{}
+	mustBuild(t, aku.Config{}, group)
 }

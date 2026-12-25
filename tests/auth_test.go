@@ -33,12 +33,14 @@ func apiKeyHandler(ctx context.Context, in APIKeyInput) (map[string]string, erro
 	return map[string]string{"key": string(in.Auth.Key)}, nil
 }
 
-func setupAuthTest(t *testing.T) *aku.App {
+func setupAuthTest(t *testing.T) *aku.API {
 	t.Helper()
-	app := aku.New()
-	aku.Get(app, "/protected", protectedHandler)
-	aku.Get(app, "/api-key", apiKeyHandler)
-	return app
+	return mustBuild(
+		t,
+		aku.Config{},
+		aku.Get("/protected", protectedHandler),
+		aku.Get("/api-key", apiKeyHandler),
+	)
 }
 
 func TestBearerExtraction_Success(t *testing.T) {
@@ -143,10 +145,8 @@ func TestAPIKeyExtraction_Missing(t *testing.T) {
 }
 
 func TestAuthOpenAPI_SecuritySchemes(t *testing.T) {
-	app := aku.New()
-	aku.Get(app, "/protected", protectedHandler)
-
-	app.OpenAPI("/openapi.json", "Auth Test API", "1.0.0")
+	api := mustBuild(t, aku.Config{}, aku.Get("/protected", protectedHandler))
+	app := api.OpenAPIHandler("Auth Test API", "1.0.0")
 
 	req := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
 	rec := httptest.NewRecorder()
@@ -177,13 +177,15 @@ func TestAuthOpenAPI_SecuritySchemes(t *testing.T) {
 }
 
 func TestRequireBearerMiddleware(t *testing.T) {
-	app := aku.New()
-	app.Use(auth.RequireBearer())
-
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`"ok"`))
 	})
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.With(auth.RequireBearer(), aku.Handle("GET /test", handler)),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	rec := httptest.NewRecorder()
@@ -196,7 +198,6 @@ func TestRequireBearerMiddleware(t *testing.T) {
 		t.Fatalf("expected Bearer challenge, got %q", got)
 	}
 
-	app.HandleHTTP(http.MethodGet, "/test", handler)
 	for _, value := range []string{"Bearer valid-token", "bearer valid-token", "BEARER    valid-token"} {
 		req2 := httptest.NewRequest(http.MethodGet, "/test", nil)
 		req2.Header.Set("Authorization", value)
@@ -210,8 +211,14 @@ func TestRequireBearerMiddleware(t *testing.T) {
 }
 
 func TestRequireAPIKeyMiddleware(t *testing.T) {
-	app := aku.New()
-	app.Use(auth.RequireAPIKey("X-API-Key"))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	app := mustBuild(
+		t,
+		aku.Config{},
+		aku.With(auth.RequireAPIKey("X-API-Key"), aku.Handle("GET /test", handler)),
+	)
 
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	rec := httptest.NewRecorder()
@@ -227,10 +234,7 @@ func TestRequireAPIKeyMiddleware(t *testing.T) {
 	req2 := httptest.NewRequest(http.MethodGet, "/test", nil)
 	req2.Header.Set("X-API-Key", "secret-key")
 	rec2 := httptest.NewRecorder()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	handler.ServeHTTP(rec2, req2)
+	app.ServeHTTP(rec2, req2)
 
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("expected 200 with valid API key, got %d", rec2.Code)

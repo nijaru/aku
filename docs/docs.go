@@ -5,19 +5,7 @@ import (
 	"encoding/base64"
 	"html/template"
 	"net/http"
-
-	"github.com/nijaru/aku"
 )
-
-// SwaggerUI registers an endpoint that serves the Swagger UI.
-func SwaggerUI(app *aku.App, pattern, specURL string) error {
-	return app.HandleHTTP(http.MethodGet, pattern, SwaggerUIHandler(specURL))
-}
-
-// RedocUI registers an endpoint that serves the Redoc UI.
-func RedocUI(app *aku.App, pattern, specURL string) error {
-	return app.HandleHTTP(http.MethodGet, pattern, RedocUIHandler(specURL))
-}
 
 // SwaggerUIHandler returns an http.Handler that serves the Swagger UI.
 // The specURL is the URL where the OpenAPI JSON is served (e.g., "/openapi.json").

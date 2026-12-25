@@ -35,15 +35,15 @@ func TestOpenAPIOperationOverrideDocumentsRawHandler(t *testing.T) {
 		},
 	}
 
-	app := aku.New()
-	if err := app.HandleHTTP(
-		http.MethodGet,
-		"/healthz",
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusNoContent)
-		}),
-		aku.WithOpenAPIOperation(operation),
-	); err != nil {
+	app, err := aku.Build(aku.Config{},
+		aku.Handle("GET /healthz",
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			}),
+			aku.WithOpenAPIOperation(operation),
+		),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,12 +76,11 @@ func TestOpenAPIOperationOverrideDocumentsRawHandler(t *testing.T) {
 }
 
 func TestOpenAPIOperationOverrideRequiresResponses(t *testing.T) {
-	app := aku.New()
-	err := app.HandleHTTP(
-		http.MethodGet,
-		"/invalid-doc",
-		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
-		aku.WithOpenAPIOperation(openapi.Operation{Summary: "missing response"}),
+	_, err := aku.Build(aku.Config{},
+		aku.Handle("GET /invalid-doc",
+			http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+			aku.WithOpenAPIOperation(openapi.Operation{Summary: "missing response"}),
+		),
 	)
 	if err == nil {
 		t.Fatal("expected an OpenAPI operation without responses to be rejected")
@@ -89,18 +88,18 @@ func TestOpenAPIOperationOverrideRequiresResponses(t *testing.T) {
 }
 
 func TestOpenAPIOperationOverrideRespectsInternalRoutes(t *testing.T) {
-	app := aku.New()
-	if err := app.HandleHTTP(
-		http.MethodGet,
-		"/internal-health",
-		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
-		aku.WithInternal(),
-		aku.WithOpenAPIOperation(openapi.Operation{
-			Responses: map[string]openapi.Response{
-				"200": {Description: "internal"},
-			},
-		}),
-	); err != nil {
+	app, err := aku.Build(aku.Config{},
+		aku.Handle("GET /internal-health",
+			http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+			aku.WithInternal(),
+			aku.WithOpenAPIOperation(openapi.Operation{
+				Responses: map[string]openapi.Response{
+					"200": {Description: "internal"},
+				},
+			}),
+		),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 

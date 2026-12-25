@@ -5,26 +5,28 @@ import (
 	"net/http"
 	"testing"
 
-	root "github.com/nijaru/aku"
+	"github.com/nijaru/aku"
 )
 
 type documentedResponse struct {
 	Status   int         `status:""`
 	Location string      `          header:"Location"`
 	Session  http.Cookie `                            cookie:""`
-	Body     root.HTML   `                                      body:""`
+	Body     aku.HTML    `                                      body:""`
 }
 
 func TestOpenAPIProjectsCompiledResponsePlan(t *testing.T) {
-	app := root.New()
-	if err := root.Get(app, "/items", func(context.Context, struct{}) (documentedResponse, error) {
-		return documentedResponse{
-			Status:   http.StatusCreated,
-			Location: "/items/1",
-			Session:  http.Cookie{Name: "session", Value: "new"},
-			Body:     "<h1>created</h1>",
-		}, nil
-	}, root.WithStatus(http.StatusCreated)); err != nil {
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/items", func(context.Context, struct{}) (documentedResponse, error) {
+			return documentedResponse{
+				Status:   http.StatusCreated,
+				Location: "/items/1",
+				Session:  http.Cookie{Name: "session", Value: "new"},
+				Body:     "<h1>created</h1>",
+			}, nil
+		}, aku.WithStatus(http.StatusCreated)),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,15 +69,15 @@ func TestOpenAPIProjectsBodyRequirednessAndCookies(t *testing.T) {
 		} `aku:"optional"`
 	}
 
-	app := root.New()
-	if err := root.Post(app, "/required", func(context.Context, requiredRequest) (struct{}, error) {
-		return struct{}{}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := root.Post(app, "/optional", func(context.Context, optionalRequest) (struct{}, error) {
-		return struct{}{}, nil
-	}); err != nil {
+	app, err := aku.Build(aku.Config{},
+		aku.Post("/required", func(context.Context, requiredRequest) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+		aku.Post("/optional", func(context.Context, optionalRequest) (struct{}, error) {
+			return struct{}{}, nil
+		}),
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 

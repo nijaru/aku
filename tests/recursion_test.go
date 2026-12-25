@@ -2,6 +2,7 @@ package aku_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/nijaru/aku"
@@ -17,13 +18,20 @@ func GetNode(ctx context.Context, in struct{}) (*Node, error) {
 }
 
 func TestOpenAPI_Recursion(t *testing.T) {
-	app := aku.New()
-	aku.Get(app, "/node", GetNode)
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/node", GetNode),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	doc := app.OpenAPIDocument("Recursion API", "1.0.0")
 
 	// Check components
 	key := "github.com.nijaru.aku.Node"
+	if reflect.TypeFor[Node]().PkgPath() == "command-line-arguments_test" {
+		key = "command-line-arguments.Node"
+	}
 	nodeSchema, ok := doc.Components.Schemas[key]
 	if !ok {
 		t.Fatalf("expected Node schema in components at key %q", key)

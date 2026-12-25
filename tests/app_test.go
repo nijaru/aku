@@ -9,15 +9,13 @@ import (
 )
 
 func TestApp_Middleware(t *testing.T) {
-	app := aku.New()
-
-	// Add middleware that sets a response header
-	app.Use(func(next http.Handler) http.Handler {
+	global := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Global-Middleware", "active")
 			next.ServeHTTP(w, r)
 		})
-	})
+	}
+	app := global(mustBuild(t, aku.Config{}))
 
 	req := httptest.NewRequest(http.MethodGet, "/any-path", nil)
 	rr := httptest.NewRecorder()

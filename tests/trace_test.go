@@ -12,12 +12,14 @@ import (
 )
 
 func TestMiddleware_RequestID(t *testing.T) {
-	app := aku.New()
-	app.Use(middleware.RequestID)
+	wrap := middleware.RequestID
 
-	aku.Get(app, "/trace", func(ctx context.Context, _ struct{}) (string, error) {
-		return middleware.GetRequestID(ctx), nil
-	})
+	api := mustBuild(t, aku.Config{},
+		aku.Get("/trace", func(ctx context.Context, _ struct{}) (string, error) {
+			return middleware.GetRequestID(ctx), nil
+		}),
+	)
+	app := wrap(api)
 
 	t.Run("Generates new ID", func(t *testing.T) {
 		resp := test.Test(t, app).

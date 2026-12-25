@@ -11,10 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/klauspost/compress/gzhttp"
 	"github.com/nijaru/aku/internal/render"
 	"github.com/nijaru/aku/problem"
-	"github.com/nijaru/brotli"
 	"golang.org/x/time/rate"
 )
 
@@ -95,7 +93,11 @@ func Recover(next http.Handler) http.Handler {
 				if capture.wroteHeader {
 					panic(http.ErrAbortHandler)
 				}
-				render.Problem(w, http.StatusInternalServerError, problem.InternalServerError("panic recovered"))
+				render.Problem(
+					w,
+					http.StatusInternalServerError,
+					problem.InternalServerError("panic recovered"),
+				)
 			}
 		}()
 		next.ServeHTTP(capture, r)
@@ -166,7 +168,8 @@ func CORS(opts CORSOptions) func(http.Handler) http.Handler {
 			}
 
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			if r.Method == http.MethodOptions &&
+				r.Header.Get("Access-Control-Request-Method") != "" {
 				addVary(w.Header(), "Access-Control-Request-Method")
 				addVary(w.Header(), "Access-Control-Request-Headers")
 				if len(opts.AllowedMethods) > 0 {
@@ -241,160 +244,6 @@ func (w *loggingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 func (w *loggingResponseWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
-
-// brotliPool compresses at quality 6, the fork's DefaultCompression and
-// nginx's default. Lower qualities win on large files, but BenchmarkCompressBrotli
-// shows Q6 fastest for the small responses APIs mostly serve (fixed encoder
-// overhead dominates at ~2 KiB), with output size essentially unchanged.
-var brotliPool = brotli.NewWriterPool(6)
-
-// Compress returns a middleware that compresses HTTP responses using Brotli, Zstandard, or Gzip.
-// It prioritizes Brotli, then Zstandard, then Gzip.
-func Compress(next http.Handler) http.Handler {
-	// Use klauspost's gzhttp for Gzip and Zstd (it handles pooling, etags, etc.)
-	gzstd := gzhttp.GzipHandler(next)
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ae := r.Header.Get("Accept-Encoding")
-
-		// 1. Brotli (pooled via github.com/nijaru/brotli)
-		if acceptsEncoding(ae, "br") {
-			bw := brotliPool.Get(w)
-
-			cw := &brotliResponseWriter{
-				ResponseWriter: w,
-				writer:         bw,
-			}
-			defer func() {
-				if !cw.decided && cw.statusSet {
-					cw.decide()
-				}
-				if cw.compressed {
-					_ = bw.Close()
-				}
-				brotliPool.Put(bw)
-			}()
-
-			next.ServeHTTP(cw, r)
-			return
-		}
-
-		// 2. Zstandard / Gzip (via gzhttp)
-		gzstd.ServeHTTP(w, r)
-	})
-}
-
-// minBrotliSize matches gzhttp's default minimum: responses smaller than
-// this are written uncompressed, since Brotli's overhead can exceed the
-// savings and CPU cost is wasted on trivial bodies.
-const minBrotliSize = 1024
-
-type brotliResponseWriter struct {
-	http.ResponseWriter
-	writer     *brotli.Writer
-	buf        []byte
-	status     int
-	statusSet  bool
-	decided    bool
-	compressed bool
-}
-
-// decide commits the response: compress the buffered body when it is at or
-// over the minimum size, compressible, and not already encoded; otherwise
-// write it through uncompressed.
-func (w *brotliResponseWriter) decide() {
-	if w.decided {
-		return
-	}
-	if w.status == http.StatusNoContent || w.status == http.StatusNotModified ||
-		w.Header().Get("Content-Encoding") != "" ||
-		len(w.buf) < minBrotliSize ||
-		!isCompressible(w.Header().Get("Content-Type")) {
-		w.ResponseWriter.WriteHeader(w.status)
-		if len(w.buf) > 0 {
-			_, _ = w.ResponseWriter.Write(w.buf)
-		}
-	} else {
-		w.Header().Set("Content-Encoding", "br")
-		addVary(w.Header(), "Accept-Encoding")
-		w.ResponseWriter.WriteHeader(w.status)
-		if len(w.buf) > 0 {
-			_, _ = w.writer.Write(w.buf)
-		}
-		w.compressed = true
-	}
-	w.buf = nil
-	w.decided = true
-}
-
-func (w *brotliResponseWriter) WriteHeader(status int) {
-	if w.statusSet {
-		return
-	}
-	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
-		w.ResponseWriter.WriteHeader(status)
-		return
-	}
-	w.statusSet = true
-	w.status = status
-	if status == http.StatusNoContent || status == http.StatusNotModified {
-		w.decide()
-	}
-}
-
-func (w *brotliResponseWriter) Write(b []byte) (int, error) {
-	if !w.statusSet {
-		if w.Header().Get("Content-Type") == "" {
-			w.Header().Set("Content-Type", http.DetectContentType(b))
-		}
-		w.WriteHeader(http.StatusOK)
-	}
-	if !w.decided {
-		w.buf = append(w.buf, b...)
-		if len(w.buf) < minBrotliSize {
-			return len(b), nil
-		}
-		w.decide()
-		return len(b), nil
-	}
-	if w.compressed {
-		return w.writer.Write(b)
-	}
-	return w.ResponseWriter.Write(b)
-}
-
-func (w *brotliResponseWriter) Flush() {
-	if !w.statusSet {
-		w.WriteHeader(http.StatusOK)
-	}
-	if !w.decided {
-		w.decide()
-	}
-	if w.compressed {
-		_ = w.writer.Flush()
-	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-func (w *brotliResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if !w.statusSet {
-		w.WriteHeader(http.StatusOK)
-	}
-	if !w.decided {
-		w.decide()
-	}
-	h, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, http.ErrNotSupported
-	}
-	return h.Hijack()
-}
-
-func (w *brotliResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
@@ -576,59 +425,6 @@ func SecurityHeaders(opts ...SecurityHeadersOptions) func(http.Handler) http.Han
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-func isCompressible(ct string) bool {
-	if ct == "" {
-		return true // Assume compressible if unknown (e.g. first write)
-	}
-	ct = strings.ToLower(ct)
-	return strings.Contains(ct, "text/") ||
-		strings.Contains(ct, "json") ||
-		strings.Contains(ct, "javascript") ||
-		strings.Contains(ct, "xml") ||
-		strings.Contains(ct, "html")
-}
-
-func acceptsEncoding(header, target string) bool {
-	var targetQ, wildcardQ float64
-	targetSet, wildcardSet := false, false
-
-	for part := range strings.SplitSeq(header, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-
-		coding, params, _ := strings.Cut(part, ";")
-		coding = strings.TrimSpace(coding)
-		q := 1.0
-		for param := range strings.SplitSeq(params, ";") {
-			key, value, ok := strings.Cut(strings.TrimSpace(param), "=")
-			if !ok || !strings.EqualFold(key, "q") {
-				continue
-			}
-			parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-			if err != nil || parsed < 0 || parsed > 1 {
-				q = 0
-			} else {
-				q = parsed
-			}
-			break
-		}
-
-		switch {
-		case strings.EqualFold(coding, target):
-			targetQ, targetSet = q, true
-		case coding == "*":
-			wildcardQ, wildcardSet = q, true
-		}
-	}
-
-	if targetSet {
-		return targetQ > 0
-	}
-	return wildcardSet && wildcardQ > 0
 }
 
 func addVary(h http.Header, field string) {

@@ -1,124 +1,12 @@
 package aku
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
-	"reflect"
-	"strings"
-	"time"
 
-	"github.com/go-playground/validator/v10"
 	openapiapi "github.com/nijaru/aku/openapi"
 )
-
-// Option configures an App instance.
-type Option func(*App)
-
-// WithGlobalMiddleware adds global middleware to the application.
-func WithGlobalMiddleware(mw ...func(http.Handler) http.Handler) Option {
-	return func(a *App) {
-		for _, m := range mw {
-			if m != nil {
-				a.middleware = append(a.middleware, m)
-			}
-		}
-	}
-}
-
-// WithValidator sets a custom validator for the application.
-func WithValidator(v Validator) Option {
-	return func(a *App) {
-		a.validator = v
-
-		// If it's the standard go-playground validator, we can make it aware of our tags
-		if gpv, ok := v.(*validator.Validate); ok {
-			gpv.RegisterTagNameFunc(func(fld reflect.StructField) string {
-				// Try JSON first, then Query, Header, Cookie, Path, and Form.
-				for _, tag := range []string{"json", "query", "header", "cookie", "path", "form"} {
-					name, _, _ := strings.Cut(fld.Tag.Get(tag), ",")
-					if name != "" && name != "-" {
-						return name
-					}
-				}
-				return fld.Name
-			})
-		}
-	}
-}
-
-// WithErrorHandler sets a custom error handler for the application.
-func WithErrorHandler(h ErrorHandler) Option {
-	return func(a *App) {
-		a.errorHandler = h
-	}
-}
-
-// WithShutdownTimeout sets the timeout for graceful shutdown.
-func WithShutdownTimeout(d time.Duration) Option {
-	return func(a *App) {
-		a.shutdownTimeout = d
-	}
-}
-
-// ServerTimeouts configures the HTTP server created by App.Run.
-//
-// App.Run defaults to bounded production server timeouts. Set fields to zero
-// only when an endpoint intentionally needs unbounded reads or writes, such as
-// long-lived streaming.
-type ServerTimeouts struct {
-	ReadHeader time.Duration
-	Read       time.Duration
-	Write      time.Duration
-	Idle       time.Duration
-}
-
-// WithServerTimeouts sets the HTTP server timeouts used by App.Run.
-func WithServerTimeouts(t ServerTimeouts) Option {
-	return func(a *App) {
-		a.readHeaderTimeout = t.ReadHeader
-		a.readTimeout = t.Read
-		a.writeTimeout = t.Write
-		a.idleTimeout = t.Idle
-	}
-}
-
-// WithMaxMultipartMemory sets the maximum memory to use for multipart forms.
-func WithMaxMultipartMemory(max int64) Option {
-	return func(a *App) {
-		a.maxMultipartMemory = max
-	}
-}
-
-// WithMaxBodyBytes sets the maximum size of a typed JSON request body.
-// A zero value disables the framework limit; middleware can still apply a
-// separate limit to all handlers.
-func WithMaxBodyBytes(max int64) Option {
-	return func(a *App) {
-		a.maxBodyBytes = max
-	}
-}
-
-// WithStrictJSON rejects unknown JSON object members in typed request bodies.
-func WithStrictJSON() Option {
-	return func(a *App) {
-		a.bindConfig.StrictJSON = true
-	}
-}
-
-// WithStrictQuery enables strict mode for query parameters.
-// If enabled, requests with unknown query parameters will return a 422 Unprocessable Entity.
-func WithStrictQuery() Option {
-	return func(a *App) {
-		a.bindConfig.StrictQuery = true
-	}
-}
-
-// WithStrictHeader enables strict mode for header parameters.
-// If enabled, requests with unknown header parameters will return a 422 Unprocessable Entity.
-func WithStrictHeader() Option {
-	return func(a *App) {
-		a.bindConfig.StrictHeader = true
-	}
-}
 
 // RouteOption configures a specific route at registration time.
 type RouteOption func(*routeMeta)
@@ -141,10 +29,35 @@ type routeMeta struct {
 	spa               bool
 }
 
-func defaultRouteMeta() routeMeta {
-	return routeMeta{
-		status: http.StatusOK,
+func compileMeta(opts []RouteOption) (routeMeta, error) {
+	m := routeMeta{status: http.StatusOK}
+	for _, opt := range opts {
+		if opt == nil {
+			return m, errors.New("nil route option")
+		}
+		opt(&m)
 	}
+	if m.openapiError != nil {
+		return m, m.openapiError
+	}
+	if m.openapi != nil && len(m.openapi.Responses) == 0 {
+		return m, errors.New("OpenAPI operation must define at least one response")
+	}
+	if m.status < 200 || m.status > 599 {
+		return m, fmt.Errorf("invalid response status %d", m.status)
+	}
+	for _, mw := range m.middleware {
+		if mw == nil {
+			return m, errors.New("nil middleware")
+		}
+	}
+	var err error
+	m.requestMediaTypes, err = normalizeMediaTypes(m.requestMediaTypes)
+	if err != nil {
+		return m, err
+	}
+	m.responseMediaType, err = normalizeMediaType(m.responseMediaType)
+	return m, err
 }
 
 // WithStatus overrides the success HTTP status code for a route.

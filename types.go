@@ -1,6 +1,7 @@
 package aku
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"time"
@@ -25,15 +26,22 @@ type Validator interface {
 	Struct(s any) error
 }
 
-// ErrorHandler is a function that handles errors returned by handlers or the framework.
-type ErrorHandler func(w http.ResponseWriter, r *http.Request, err error)
+// Response attaches HTTP metadata to a typed representation. Zero Status uses
+// the declared route status. Header values are added to middleware headers.
+type Response[T any] struct {
+	Status int `status:""`
+	Header http.Header
+	Body   T `body:""`
+}
+
+func (r Response[T]) responseHeaders() http.Header { return r.Header }
 
 // ContextKey is a custom type used for context value lookups to avoid collisions
 // with built-in string types, satisfying standard go linters (e.g., SA1029).
 type ContextKey = bind.ContextKey
 
 // RequestSchema describes the request sections and parameters compiled for a route.
-// It is exposed for tooling that inspects Route metadata.
+// It is exposed for tooling that inspects operation metadata.
 type RequestSchema = bind.Schema
 
 // RequestParameter describes one compiled request parameter.
@@ -54,13 +62,36 @@ type Stream struct {
 	ContentType string
 }
 
-// Event represents a single Server-Sent Event. It is an alias for the
-// renderer's event type so SSE channels can be passed through directly.
+// Event is one server-sent event.
 type Event = render.SSEEvent
 
-// SSE represents a Server-Sent Events response.
+// SSE produces events synchronously. Return the first emit error and do not
+// retain emit after Send returns.
 type SSE struct {
-	Events <-chan Event
+	Send func(context.Context, func(Event) error) error
+}
+
+// Events adapts an existing channel without starting a forwarding goroutine.
+// Producers must respect the request context.
+func Events(ch <-chan Event) SSE {
+	if ch == nil {
+		return SSE{}
+	}
+	return SSE{Send: func(ctx context.Context, emit func(Event) error) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case e, ok := <-ch:
+				if !ok {
+					return nil
+				}
+				if err := emit(e); err != nil {
+					return err
+				}
+			}
+		}
+	}}
 }
 
 // Text is a plain-text response body. Use it in an output field tagged

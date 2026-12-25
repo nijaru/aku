@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nijaru/aku/docs"
 	"log"
 	"net/http"
 
-	"github.com/go-playground/validator/v10"
+	"github.com/nijaru/aku/docs"
+
 	"github.com/nijaru/aku"
-	"github.com/nijaru/aku/middleware"
 )
 
 type Product struct {
@@ -57,29 +56,18 @@ func GetProduct(ctx context.Context, in GetProductRequest) (Product, error) {
 }
 
 func main() {
-	app := aku.New(
-		aku.WithValidator(validator.New()),
-		aku.WithGlobalMiddleware(
-			middleware.BodySizeLimit(middleware.BodySizeLimitConfig{MaxBodyBytes: 1 << 20}),
-		),
+	api, err := aku.Build(
+		aku.Config{Validator: aku.NewValidator()},
+		aku.Post("/products", CreateProduct),
+		aku.Get("/products/{id}", GetProduct),
 	)
-
-	// Register routes
-	if err := aku.Post(app, "/products", CreateProduct); err != nil {
+	if err != nil {
 		log.Fatal(err)
 	}
-	if err := aku.Get(app, "/products/{id}", GetProduct); err != nil {
-		log.Fatal(err)
-	}
-
-	// Documentation
-	if err := app.OpenAPI("/openapi.json", "Basic Product API", "1.0.0"); err != nil {
-		log.Fatal(err)
-	}
-	if err := docs.SwaggerUI(app, "/docs", "/openapi.json"); err != nil {
-		log.Fatal(err)
-	}
-
+	app := http.NewServeMux()
+	app.Handle("/", api)
+	app.Handle("GET /openapi.json", api.OpenAPIHandler("Basic Product API", "1.0.0"))
+	app.Handle("GET /docs", docs.SwaggerUIHandler("/openapi.json"))
 	fmt.Println("Server running on http://localhost:8080")
 	fmt.Println("API Docs available at http://localhost:8080/docs")
 	log.Fatal(http.ListenAndServe(":8080", app))

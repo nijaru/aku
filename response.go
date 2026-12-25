@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
-	"slices"
 
 	"github.com/nijaru/aku/internal/contract"
 	"github.com/nijaru/aku/internal/render"
@@ -187,37 +187,17 @@ func responseContentTypeForType(typ reflect.Type) string {
 	}
 }
 
-func handleResponseWriteError(app *App, w http.ResponseWriter, r *http.Request, err error) {
-	if responseCommitted(w) {
+func handleResponseWriteError(app *policy, w http.ResponseWriter, r *http.Request, err error) {
+	if _, committed := errors.AsType[*render.CommittedError](err); committed {
 		app.observeError(r.Context(), err)
 		return
 	}
 	handleError(app, w, r, err)
 }
 
-// responseCommitted reports whether w, or any writer reached through
-// Unwrap() http.ResponseWriter, has committed the response.
-func responseCommitted(w http.ResponseWriter) bool {
-	for w != nil {
-		if committer, ok := w.(interface{ responseCommitted() bool }); ok &&
-			committer.responseCommitted() {
-			return true
-		}
-		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			return false
-		}
-		w = unwrapper.Unwrap()
-	}
-	return false
-}
-
-func (a *App) observeError(ctx context.Context, err error) {
-	a.mu.RLock()
-	observers := slices.Clone(a.errorObservers)
-	a.mu.RUnlock()
-	for _, observer := range observers {
-		observer(ctx, err)
+func (a *policy) observeError(ctx context.Context, err error) {
+	if a.observe != nil {
+		a.observe(ctx, err)
 	}
 }
 
@@ -405,6 +385,15 @@ func (p responsePlan) writeStruct(w http.ResponseWriter, r *http.Request, out an
 	}
 
 	status := p.status
+	// Roll back success metadata if preparing the body fails.
+	before := w.Header().Clone()
+	if metadata, ok := v.Interface().(interface{ responseHeaders() http.Header }); ok {
+		for name, values := range metadata.responseHeaders() {
+			for _, value := range values {
+				w.Header().Add(name, value)
+			}
+		}
+	}
 	var body reflect.Value
 	for _, field := range p.fields {
 		value := v.FieldByIndex(field.index)
@@ -426,7 +415,14 @@ func (p responsePlan) writeStruct(w http.ResponseWriter, r *http.Request, out an
 		}
 	}
 	if body.IsValid() {
-		return writeBodyValue(w, r, status, body, p.contentType)
+		err := writeBodyValue(w, r, status, body, p.contentType)
+		if err != nil {
+			if _, committed := errors.AsType[*render.CommittedError](err); !committed {
+				clear(w.Header())
+				maps.Copy(w.Header(), before)
+			}
+		}
+		return err
 	}
 	w.WriteHeader(status)
 	return nil
@@ -463,17 +459,17 @@ func writeBodyValue(
 		setDefaultContentType(w, "text/plain; charset=utf-8")
 		w.WriteHeader(status)
 		_, err := io.WriteString(w, string(value.String()))
-		return err
+		return render.Committed(err)
 	case htmlType:
 		setDefaultContentType(w, "text/html; charset=utf-8")
 		w.WriteHeader(status)
 		_, err := io.WriteString(w, string(value.String()))
-		return err
+		return render.Committed(err)
 	case bytesType:
 		setDefaultContentType(w, "application/octet-stream")
 		w.WriteHeader(status)
 		_, err := w.Write(value.Bytes())
-		return err
+		return render.Committed(err)
 	case redirectType:
 		redirect := value.Interface().(Redirect)
 		if redirect.Status == 0 {
@@ -530,12 +526,12 @@ func writeJSONResponse(w http.ResponseWriter, status int, value any) error {
 
 func writeSSEResponse(w http.ResponseWriter, r *http.Request, out any) error {
 	sse, ok := sseResponse(out)
-	if !ok || sse.Events == nil {
+	if !ok || sse.Send == nil {
 		return errors.New("sse response is nil")
 	}
 	// Event is an alias for render.SSEEvent, so the channel passes
 	// through directly without a forwarding goroutine.
-	return render.SSE(w, r, sse.Events)
+	return render.SSE(w, r, sse.Send)
 }
 
 func writeResponseHeader(header http.Header, name string, value reflect.Value) {

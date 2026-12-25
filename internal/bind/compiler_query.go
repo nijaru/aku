@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
-	"time"
 )
 
 type scalarQueryStep struct {
@@ -59,12 +58,7 @@ func tryCompileScalarQuery(typ reflect.Type) ([]scalarQueryStep, []Parameter) {
 			fTyp = fTyp.Elem()
 		}
 
-		isBinder := fTyp.Implements(binderType) || reflect.PointerTo(fTyp).Implements(binderType)
-		isText := fTyp.Implements(textUnmarshalerType) ||
-			reflect.PointerTo(fTyp).Implements(textUnmarshalerType)
-
-		if fTyp.Kind() == reflect.Struct && fTyp != reflect.TypeFor[time.Time]() && !isBinder &&
-			!isText {
+		if nestedParameter(fTyp) {
 			return nil, nil
 		}
 
@@ -96,7 +90,7 @@ func compileQuery(sectionIdx int, typ reflect.Type) (internalExtractor, []Parame
 
 	if scalarSteps, params := tryCompileScalarQuery(typ); scalarSteps != nil {
 		return func(ctx context.Context, r *http.Request, v reflect.Value, cfg *Config) error {
-			section := v.Field(sectionIdx)
+			section := sectionValue(v, sectionIdx)
 			raw := r.URL.RawQuery
 
 			for _, step := range scalarSteps {
@@ -117,11 +111,11 @@ func compileQuery(sectionIdx int, typ reflect.Type) (internalExtractor, []Parame
 	steps, params := compileQueryLevel(typ, "")
 
 	return func(ctx context.Context, r *http.Request, v reflect.Value, cfg *Config) error {
-		section := v.Field(sectionIdx)
+		section := sectionValue(v, sectionIdx)
 		query := r.URL.Query()
 
 		var consumed map[string]struct{}
-		if cfg.StrictQuery {
+		if cfg != nil && cfg.StrictQuery {
 			consumed = make(map[string]struct{}, len(query))
 		}
 
@@ -161,13 +155,7 @@ func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Paramete
 			fTyp = fTyp.Elem()
 		}
 
-		// Support recursion for structs that are not Custom Binders and do not implement TextUnmarshaler
-		isBinder := fTyp.Implements(binderType) || reflect.PointerTo(fTyp).Implements(binderType)
-		isText := fTyp.Implements(textUnmarshalerType) ||
-			reflect.PointerTo(fTyp).Implements(textUnmarshalerType)
-
-		if fTyp.Kind() == reflect.Struct && fTyp != reflect.TypeFor[time.Time]() && !isBinder &&
-			!isText {
+		if nestedParameter(fTyp) {
 			subSteps, subParams := compileQueryLevel(fTyp, name)
 			subPrefix := name + "["
 			fieldIdx := i

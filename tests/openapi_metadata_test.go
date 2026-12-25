@@ -8,8 +8,6 @@ import (
 )
 
 func TestOpenAPIMetadata(t *testing.T) {
-	app := aku.New()
-
 	type In struct{}
 	type Out struct {
 		Message string `json:"message"`
@@ -19,27 +17,24 @@ func TestOpenAPIMetadata(t *testing.T) {
 		return Out{Message: "ok"}, nil
 	}
 
-	// Normal route
-	aku.Get(
-		app, "/normal", h,
-		aku.WithSummary("Normal Summary"),
-		aku.WithDescription("Normal Description"),
-		aku.WithOperationID("normalOp"),
-		aku.WithTags("tag1"),
+	app, err := aku.Build(aku.Config{},
+		aku.Get("/normal", h,
+			aku.WithSummary("Normal Summary"),
+			aku.WithDescription("Normal Description"),
+			aku.WithOperationID("normalOp"),
+			aku.WithTags("tag1"),
+		),
+		aku.Get("/deprecated", h,
+			aku.WithDeprecated(),
+			aku.WithOperationID("depOp"),
+		),
+		aku.Get("/internal", h,
+			aku.WithInternal(),
+		),
 	)
-
-	// Deprecated route
-	aku.Get(
-		app, "/deprecated", h,
-		aku.WithDeprecated(),
-		aku.WithOperationID("depOp"),
-	)
-
-	// Internal route (should be hidden)
-	aku.Get(
-		app, "/internal", h,
-		aku.WithInternal(),
-	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	doc := app.OpenAPIDocument("Test API", "1.0.0")
 

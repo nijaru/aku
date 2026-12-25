@@ -3,7 +3,6 @@ package aku
 import (
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/nijaru/aku/internal/contract"
 	internalopenapi "github.com/nijaru/aku/internal/openapi"
@@ -11,15 +10,12 @@ import (
 )
 
 // OpenAPIDocument generates an OpenAPI 3.0 document for the application.
-func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
-	a.mu.RLock()
-	operations := make([]*contract.Operation, 0, len(a.endpoints))
-	routes := make([]*Route, 0, len(a.endpoints))
-	for _, route := range a.routeSnapshots() {
-		clone := cloneRoute(route)
-		routes = append(routes, clone)
+func (a *API) OpenAPIDocument(title, version string) *openapi.Document {
+	operations := make([]*contract.Operation, 0, len(a.routes))
+	routes := a.Routes()
+	for _, route := range routes {
 		if route.response.Kind != "" {
-			operations = append(operations, clone.operation())
+			operations = append(operations, route.operation())
 		}
 	}
 
@@ -35,8 +31,20 @@ func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 			OpenIdConnectUrl: s.OpenIdConnectUrl,
 		}
 	}
-	a.mu.RUnlock()
 
+	for _, route := range routes {
+		if route.Internal || route.Schema == nil {
+			continue
+		}
+		for _, auth := range route.Schema.Auth {
+			if _, exists := schemes[auth.Name]; !exists {
+				schemes[auth.Name] = openapi.SecurityScheme{
+					Type: auth.Type, Description: auth.Description, Scheme: auth.Scheme,
+					BearerFormat: auth.BearerFmt, In: auth.In, Name: auth.ParamName,
+				}
+			}
+		}
+	}
 	doc := internalopenapi.GenerateOperations(title, version, operations, schemes)
 	for _, route := range routes {
 		if route.Internal || route.response.Kind == "" {
@@ -58,53 +66,12 @@ func (a *App) OpenAPIDocument(title, version string) *openapi.Document {
 	return doc
 }
 
-// OpenAPI registers an endpoint that serves the OpenAPI JSON specification.
-// Registration errors are returned to the caller.
-func (a *App) OpenAPI(pattern, title, version string) error {
-	return a.registerHandler("GET "+pattern, a.OpenAPIHandler(title, version))
-}
-
-// OpenAPIHandler returns an http.Handler that serves the OpenAPI JSON specification.
-func (a *App) OpenAPIHandler(title, version string) http.Handler {
-	var cacheMu sync.RWMutex
-	var (
-		cache        []byte
-		cacheErr     error
-		cacheVersion uint64
-		cacheValid   bool
+// OpenAPIHandler prepares a specification once, outside the API mux.
+func (a *API) OpenAPIHandler(title, version string) http.Handler {
+	data, err := a.OpenAPIDocument(title, version).JSON()
+	return http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) { writeOpenAPICache(w, data, err) },
 	)
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.mu.RLock()
-		versionNumber := a.openapiVersion
-		a.mu.RUnlock()
-
-		cacheMu.RLock()
-		if cacheValid && cacheVersion == versionNumber {
-			cached, cachedErr := cache, cacheErr
-			cacheMu.RUnlock()
-			writeOpenAPICache(w, cached, cachedErr)
-			return
-		}
-		cacheMu.RUnlock()
-
-		doc := a.OpenAPIDocument(title, version)
-		generated, generatedErr := doc.JSON()
-
-		a.mu.RLock()
-		currentVersion := a.openapiVersion
-		a.mu.RUnlock()
-		if currentVersion == versionNumber {
-			cacheMu.Lock()
-			cache = generated
-			cacheErr = generatedErr
-			cacheVersion = versionNumber
-			cacheValid = true
-			cacheMu.Unlock()
-		}
-
-		writeOpenAPICache(w, generated, generatedErr)
-	})
 }
 
 func writeOpenAPICache(w http.ResponseWriter, cache []byte, cacheErr error) {
