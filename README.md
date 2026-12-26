@@ -115,11 +115,16 @@ Other representations include `aku.Text`, `aku.HTML`, `aku.Bytes`, `aku.NoConten
 
 Typed endpoint failures use RFC 9457 problems. `Config.MapError` maps domain errors to `*problem.Details`; nil keeps the default mapping. `Config.ObserveError` receives the original handler error. After commitment, write failures are observed rather than replaced with another response. Unmatched paths and methods use native `ServeMux` 404 and 405 responses. Raw handlers own their responses.
 
-Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional Brotli, Zstandard or gzip compression. Responses below 1024 bytes, partial content and early flushes bypass compression.
+Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional Brotli, Zstandard or gzip compression. Partial content and `Cache-Control: no-transform` bypass compression. Eligible responses normally wait for 1024 bytes; an early flush sends the buffered prefix uncompressed. When the client excludes identity, eligible writes skip the size threshold.
 
 ## Development
 
-Requires Go 1.26.12 or later. This branch temporarily uses a sibling checkout of `github.com/nijaru/brotli` at `../brotli` through a local `go.mod` replacement. A standalone checkout needs that dependency before building.
+Requires Go 1.26.12 or later. This branch temporarily uses a sibling checkout of `github.com/nijaru/brotli` at `../brotli` through a local `go.mod` replacement. CI checks out the pinned sibling revision. To reproduce that layout locally, run these commands from a fresh Aku checkout before building:
+
+```sh
+git clone https://github.com/nijaru/brotli.git ../brotli
+git -C ../brotli checkout --detach c5330902a8a4439f4cf17bb283b6a736c82459dc
+```
 
 - `make hooks` installs the repository formatting hook.
 - `make check` checks formatting, tests and builds.

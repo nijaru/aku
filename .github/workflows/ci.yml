@@ -10,19 +10,39 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     name: Validate
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: aku
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: aku
+          persist-credentials: false
+
+      # The local replacement needs a sibling until Brotli is tagged.
+      - name: Checkout Brotli
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: nijaru/brotli
+          ref: c5330902a8a4439f4cf17bb283b6a736c82459dc
+          path: brotli
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.12'
           cache: true
+          cache-dependency-path: aku/go.sum
 
       - name: Verify modules
         run: |
@@ -44,10 +64,11 @@ jobs:
         run: go vet ./...
 
       - name: Staticcheck
-        uses: dominikh/staticcheck-action@v1
+        uses: dominikh/staticcheck-action@9716614d4101e79b4340dd97b10e54d68234e431 # v1
         with:
           version: "2026.1"
           install-go: false
+          working-directory: aku
 
       - name: Vulnerability scan
         run: govulncheck ./...
@@ -56,4 +77,4 @@ jobs:
         run: make build
 
       - name: Run tests
-        run: make test
+        run: go test -race ./...
