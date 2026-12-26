@@ -21,7 +21,7 @@ func compileHeader(sectionIdx int, typ reflect.Type) (internalExtractor, []Param
 		section := sectionValue(v, sectionIdx)
 
 		for _, step := range steps {
-			if err := step(r.Header, section, nil); err != nil {
+			if err := step(r.Header, section); err != nil {
 				return err
 			}
 		}
@@ -65,7 +65,7 @@ func isStandardHeader(h string) bool {
 	return slices.Contains(standard, h) || strings.HasPrefix(h, "sec-")
 }
 
-type headerStep func(http.Header, reflect.Value, map[string]struct{}) error
+type headerStep func(http.Header, reflect.Value) error
 
 func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parameter) {
 	var steps []headerStep
@@ -98,7 +98,7 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 			isRequired := fieldRequired(field)
 			steps = append(
 				steps,
-				func(h http.Header, v reflect.Value, consumed map[string]struct{}) error {
+				func(h http.Header, v reflect.Value) error {
 					// Only allocate/recurse if there's actually data for this struct
 					found := false
 					for k := range h {
@@ -127,7 +127,7 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 						f = f.Elem()
 					}
 					for _, subStep := range subSteps {
-						if err := subStep(h, f, consumed); err != nil {
+						if err := subStep(h, f); err != nil {
 							return err
 						}
 					}
@@ -149,12 +149,9 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 			sliceTyp := field.Type
 			steps = append(
 				steps,
-				func(header http.Header, v reflect.Value, consumed map[string]struct{}) error {
+				func(header http.Header, v reflect.Value) error {
 					vals := headerValues(header, fieldName)
 					if len(vals) > 0 {
-						if consumed != nil {
-							consumed[http.CanonicalHeaderKey(fieldName)] = struct{}{}
-						}
 						if len(vals) > 0 {
 							f := v.Field(fieldIdx)
 							slice := reflect.MakeSlice(sliceTyp, len(vals), len(vals))
@@ -176,15 +173,12 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 			keyCoercer := PrecompileCoercer(field.Type.Key())
 			mapTyp := field.Type
 			isPrefix := len(fieldName) > 0 && fieldName[len(fieldName)-1] == '-'
-			steps = append(steps, func(header http.Header, v reflect.Value, consumed map[string]struct{}) error {
+			steps = append(steps, func(header http.Header, v reflect.Value) error {
 				m := reflect.MakeMap(mapTyp)
 				found := false
 				for k, vals := range header {
 					if isPrefix {
 						if len(k) > len(fieldName) && strings.EqualFold(k[:len(fieldName)], fieldName) {
-							if consumed != nil {
-								consumed[http.CanonicalHeaderKey(k)] = struct{}{}
-							}
 							if len(vals) == 0 {
 								continue
 							}
@@ -204,9 +198,6 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 					} else {
 						mapPrefix := fieldName + "["
 						if len(k) > len(mapPrefix)+1 && strings.EqualFold(k[:len(mapPrefix)], mapPrefix) && k[len(k)-1] == ']' {
-							if consumed != nil {
-								consumed[http.CanonicalHeaderKey(k)] = struct{}{}
-							}
 							if len(vals) == 0 {
 								continue
 							}
@@ -234,12 +225,9 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 			})
 		} else {
 			coercer := PrecompileCoercer(field.Type)
-			steps = append(steps, func(header http.Header, v reflect.Value, consumed map[string]struct{}) error {
+			steps = append(steps, func(header http.Header, v reflect.Value) error {
 				vals := headerValues(header, fieldName)
 				if len(vals) > 0 {
-					if consumed != nil {
-						consumed[http.CanonicalHeaderKey(fieldName)] = struct{}{}
-					}
 					val := vals[0]
 					if val != "" {
 						if err := coercer(val, v.Field(fieldIdx)); err != nil {

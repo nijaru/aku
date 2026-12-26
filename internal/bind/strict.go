@@ -3,9 +3,14 @@ package bind
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 )
+
+func invalidQuery() error {
+	return &BindError{Source: "query", Err: errors.New("invalid query encoding")}
+}
 
 func validateStrictInputs(r *http.Request, schema *Schema, cfg *Config) error {
 	if cfg == nil {
@@ -13,7 +18,11 @@ func validateStrictInputs(r *http.Request, schema *Schema, cfg *Config) error {
 	}
 
 	if cfg.StrictQuery {
-		for name := range r.URL.Query() {
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return invalidQuery()
+		}
+		for name := range query {
 			if queryInputAllowed(name, schema) {
 				continue
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"reflect"
 	"slices"
@@ -128,6 +129,7 @@ func writeBindError(
 ) {
 	if bindErr, ok := errors.AsType[*bind.BindError](err); ok {
 		_, isMaxBytes := errors.AsType[*http.MaxBytesError](bindErr.Err)
+		_, isPathError := errors.AsType[*fs.PathError](bindErr.Err)
 		switch {
 		case bindErr.Source == "body" && errors.Is(bindErr.Err, bind.ErrUnsupportedMediaType):
 			handleError(app, w, r, problem.Problemf(
@@ -140,9 +142,13 @@ func writeBindError(
 				w.Header().Set("WWW-Authenticate", bindErr.Challenge)
 			}
 			handleError(app, w, r, problem.Unauthorized(bindErr.Err.Error()))
-		case isMaxBytes:
+		case isMaxBytes || isPathError:
 			handleError(app, w, r, bindErr.Err)
 		default:
+			reason := bindErr.Err.Error()
+			if bindErr.Source == "form" && bindErr.Field == "" {
+				reason = "invalid form data"
+			}
 			handleError(
 				app, w, r,
 				problem.ValidationProblem(
@@ -150,7 +156,7 @@ func writeBindError(
 					[]problem.InvalidParam{{
 						Name:   bindErr.Field,
 						In:     bindErr.Source,
-						Reason: bindErr.Err.Error(),
+						Reason: reason,
 					}},
 				),
 			)

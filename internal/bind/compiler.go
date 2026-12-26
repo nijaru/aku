@@ -7,6 +7,7 @@ import (
 	"maps"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -316,13 +317,6 @@ func Compile[T any](mediaTypes []string) (Extractor[T], *Schema, error) {
 		}
 	}
 
-	// If the input is not a struct, or is empty, we don't need to extract anything.
-	if typ.Kind() != reflect.Struct {
-		return func(ctx context.Context, r *http.Request, t *T, v reflect.Value, cfg *Config) error {
-			return nil
-		}, schema, nil
-	}
-
 	// Build up a list of step functions that each handle one section
 	// (Path, Query, Header, Body) and execute them in order at runtime.
 	var steps []internalExtractor
@@ -380,6 +374,13 @@ func Compile[T any](mediaTypes []string) (Extractor[T], *Schema, error) {
 
 	// The returned Extractor simply runs all the compiled steps.
 	return func(ctx context.Context, r *http.Request, t *T, v reflect.Value, cfg *Config) error {
+		// URL.Query silently drops malformed pairs. Validate before any
+		// extractor sees a partial query, without allocating for ordinary keys.
+		if raw := r.URL.RawQuery; strings.ContainsAny(raw, "%;") {
+			if _, err := url.ParseQuery(raw); err != nil {
+				return invalidQuery()
+			}
+		}
 		for _, step := range steps {
 			if err := step(ctx, r, v, cfg); err != nil {
 				return err

@@ -20,7 +20,8 @@ package auth
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
+
+	"github.com/nijaru/aku/internal/credential"
 )
 
 // Bearer is a simple string alias representing a bearer token.
@@ -38,7 +39,7 @@ type APIKey string
 func RequireBearer() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !hasBearerCredentials(r.Header.Get("Authorization")) {
+			if _, ok := credential.Bearer(r.Header); !ok {
 				write401(w, "Missing or invalid bearer token", true)
 				return
 			}
@@ -47,25 +48,20 @@ func RequireBearer() func(http.Handler) http.Handler {
 	}
 }
 
-// RequireAPIKey middleware returns 401 if the specified header is missing
-// or empty. It does not verify the key or authorize a subject. Use it when the
+// RequireAPIKey middleware returns 401 if the specified header is missing,
+// empty or ambiguous. It does not verify the key or authorize a subject.
 // Unlike RequireBearer it sets no WWW-Authenticate header, since the
 // credential is not a Bearer token.
 func RequireAPIKey(headerName string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get(headerName) == "" {
-				write401(w, "Missing API key", false)
+			if _, ok := credential.HeaderKey(r.Header, headerName); !ok {
+				write401(w, "Missing or invalid API key", false)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-func hasBearerCredentials(value string) bool {
-	parts := strings.Fields(value)
-	return len(parts) == 2 && strings.EqualFold(parts[0], "Bearer")
 }
 
 func write401(w http.ResponseWriter, detail string, bearerChallenge bool) {

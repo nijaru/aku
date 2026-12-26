@@ -112,15 +112,13 @@ func compileQuery(sectionIdx int, typ reflect.Type) (internalExtractor, []Parame
 
 	return func(ctx context.Context, r *http.Request, v reflect.Value, cfg *Config) error {
 		section := sectionValue(v, sectionIdx)
-		query := r.URL.Query()
-
-		var consumed map[string]struct{}
-		if cfg != nil && cfg.StrictQuery {
-			consumed = make(map[string]struct{}, len(query))
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return invalidQuery()
 		}
 
 		for _, step := range steps {
-			if err := step(query, section, consumed); err != nil {
+			if err := step(query, section); err != nil {
 				return err
 			}
 		}
@@ -129,7 +127,7 @@ func compileQuery(sectionIdx int, typ reflect.Type) (internalExtractor, []Parame
 	}, params
 }
 
-type queryStep func(url.Values, reflect.Value, map[string]struct{}) error
+type queryStep func(url.Values, reflect.Value) error
 
 func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Parameter) {
 	var steps []queryStep
@@ -162,7 +160,7 @@ func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Paramete
 			isRequired := fieldRequired(field)
 			steps = append(
 				steps,
-				func(q url.Values, v reflect.Value, consumed map[string]struct{}) error {
+				func(q url.Values, v reflect.Value) error {
 					// Only allocate/recurse if there's actually data for this struct
 					found := false
 					for k := range q {
@@ -190,7 +188,7 @@ func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Paramete
 						f = f.Elem()
 					}
 					for _, subStep := range subSteps {
-						if err := subStep(q, f, consumed); err != nil {
+						if err := subStep(q, f); err != nil {
 							return err
 						}
 					}
@@ -213,12 +211,9 @@ func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Paramete
 			sliceTyp := field.Type
 			steps = append(
 				steps,
-				func(query url.Values, v reflect.Value, consumed map[string]struct{}) error {
+				func(query url.Values, v reflect.Value) error {
 					vals, ok := query[fieldName]
 					if ok && len(vals) > 0 {
-						if consumed != nil {
-							consumed[fieldName] = struct{}{}
-						}
 						if len(vals) > 0 {
 							f := v.Field(fieldIdx)
 							slice := reflect.MakeSlice(sliceTyp, len(vals), len(vals))
@@ -239,16 +234,13 @@ func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Paramete
 			elemCoercer := PrecompileCoercer(field.Type.Elem())
 			keyCoercer := PrecompileCoercer(field.Type.Key())
 			mapTyp := field.Type
-			steps = append(steps, func(query url.Values, v reflect.Value, consumed map[string]struct{}) error {
+			steps = append(steps, func(query url.Values, v reflect.Value) error {
 				// Support name[key]=val pattern for maps
 				prefix := fieldName + "["
 				m := reflect.MakeMap(mapTyp)
 				found := false
 				for k, vals := range query {
 					if len(k) > len(prefix)+1 && k[:len(prefix)] == prefix && k[len(k)-1] == ']' {
-						if consumed != nil {
-							consumed[k] = struct{}{}
-						}
 						key := k[len(prefix) : len(k)-1]
 						if len(vals) == 0 {
 							continue
@@ -275,12 +267,9 @@ func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Paramete
 			})
 		} else {
 			coercer := PrecompileCoercer(field.Type)
-			steps = append(steps, func(query url.Values, v reflect.Value, consumed map[string]struct{}) error {
+			steps = append(steps, func(query url.Values, v reflect.Value) error {
 				vals, ok := query[fieldName]
 				if ok && len(vals) > 0 {
-					if consumed != nil {
-						consumed[fieldName] = struct{}{}
-					}
 					val := vals[0]
 					if val != "" {
 						if err := coercer(val, v.Field(fieldIdx)); err != nil {

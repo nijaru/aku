@@ -48,5 +48,11 @@ func main() {
 	}
 	fmt.Println("Server running on http://localhost:8080")
 	fmt.Println("Try: curl -N http://localhost:8080/events")
-	log.Fatal(http.ListenAndServe(":8080", app))
+	srv := &http.Server{
+		Addr:              ":8080",
+		Handler:           app,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
 }

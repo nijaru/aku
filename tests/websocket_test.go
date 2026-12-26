@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -62,6 +63,40 @@ func TestWebsocket(t *testing.T) {
 		}
 	})
 
+	t.Run("Rejects cross-origin requests", func(t *testing.T) {
+		url := strings.Replace(srv.URL, "http", "ws", 1) + "/chat?token=secret"
+		c, res, err := websocket.Dial(
+			t.Context(),
+			url,
+			&websocket.DialOptions{
+				HTTPHeader: http.Header{"Origin": {"https://unrelated.invalid"}},
+			},
+		)
+		if err == nil {
+			c.CloseNow()
+			t.Fatal("accepted cross-origin connection")
+		}
+		if res == nil || res.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403, got %v: %v", res, err)
+		}
+	})
+	t.Run("Rejects oversized messages", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		url := strings.Replace(srv.URL, "http", "ws", 1) + "/chat?token=secret"
+		c, _, err := websocket.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.CloseNow()
+		if err := wsjson.Write(ctx, c, WSMessage{Text: strings.Repeat("a", 33<<10)}); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = c.Read(ctx)
+		if websocket.CloseStatus(err) != websocket.StatusMessageTooBig {
+			t.Fatalf("expected 1009, got %v", err)
+		}
+	})
 	t.Run("Success handshake and echo", func(t *testing.T) {
 		url := strings.Replace(srv.URL, "http", "ws", 1) + "/chat?token=secret"
 		ctx := context.Background()

@@ -21,7 +21,20 @@ Aku is built on Go's `net/http` standard library and follows these principles:
 
 - **Request limits** — Typed JSON bodies default to 1 MiB. Configure
   `Config.MaxBodyBytes` or wrap the API with `middleware.BodySizeLimit`.
+  For multipart uploads, apply the body limit before parsing. `MaxMultipartMemory`
+  controls buffering, not total size. Larger files spill to temporary storage;
+  `net/http` removes them when the handler returns. Copy files you need to keep.
   Applications own `http.Server` and must configure connection timeouts.
+- **Compression** — Avoid compressing responses that combine secrets with
+  attacker-controlled text. Mount compression only on suitable routes or set
+  `Cache-Control: no-transform` before writing a sensitive response.
+- **Credentials** — Prefer headers to query strings. Proxies and access logs
+  may record request URLs. Optional credentials can be absent, but malformed
+  or repeated bearer and API-key credentials are rejected. Header API keys
+  must be a single nonempty value without commas.
+- **WebSockets** — The default handshake checks browser origins and incoming
+  messages are limited to 32 KiB. Verify credentials even when Origin is absent.
+  Applications own connection lifetimes, idle deadlines and shutdown.
 - **Middleware opt-in** — Security headers, rate limiting, CORS, and CSRF are available
   as middleware but must be explicitly configured.
 - **Problem Details (RFC 9457)** — Typed endpoint errors follow the Problem Details

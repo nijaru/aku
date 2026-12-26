@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
+
+	"github.com/nijaru/aku/internal/credential"
 )
 
 func validateAuthFields(typ reflect.Type, flat bool) error {
@@ -208,41 +211,17 @@ func compileAuth(sectionIdx int, typ reflect.Type) (internalExtractor, []AuthSch
 
 			switch step.authType {
 			case "bearer":
-				auth := r.Header.Get("Authorization")
-				if auth == "" {
-					if step.required {
-						return &BindError{
-							Field:     step.paramKey,
-							Source:    "auth",
-							Err:       errors.New("missing bearer token"),
-							Challenge: "Bearer",
-						}
-					}
+				if !step.required && len(r.Header.Values("Authorization")) == 0 {
 					continue
 				}
-				parts := strings.Fields(auth)
-				if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-					if step.required {
-						return &BindError{
-							Field:     step.paramKey,
-							Source:    "auth",
-							Err:       errors.New("invalid authorization scheme, expected Bearer"),
-							Challenge: "Bearer",
-						}
+				token, ok := credential.Bearer(r.Header)
+				if !ok {
+					return &BindError{
+						Field:     step.paramKey,
+						Source:    "auth",
+						Err:       errors.New("missing or invalid bearer token"),
+						Challenge: "Bearer",
 					}
-					continue
-				}
-				token := parts[1]
-				if token == "" {
-					if step.required {
-						return &BindError{
-							Field:     step.paramKey,
-							Source:    "auth",
-							Err:       errors.New("empty bearer token"),
-							Challenge: "Bearer",
-						}
-					}
-					continue
 				}
 
 				// Set the bearer value
@@ -269,20 +248,26 @@ func compileAuth(sectionIdx int, typ reflect.Type) (internalExtractor, []AuthSch
 				var val string
 				switch step.location {
 				case "header":
-					val = r.Header.Get(step.paramKey)
-				case "query":
-					val, _ = rawQueryLookup(r.URL.RawQuery, step.paramKey)
-				}
-
-				if val == "" {
-					if step.required {
-						return &BindError{
-							Field:  step.paramKey,
-							Source: "auth",
-							Err:    errors.New("missing API key"),
-						}
+					if !step.required && len(r.Header.Values(step.paramKey)) == 0 {
+						continue
 					}
-					continue
+					val, _ = credential.HeaderKey(r.Header, step.paramKey)
+				case "query":
+					query, err := url.ParseQuery(r.URL.RawQuery)
+					values := query[step.paramKey]
+					if err == nil && !step.required && len(values) == 0 {
+						continue
+					}
+					if err == nil && len(values) == 1 {
+						val = values[0]
+					}
+				}
+				if strings.TrimSpace(val) == "" {
+					return &BindError{
+						Field:  step.paramKey,
+						Source: "auth",
+						Err:    errors.New("missing or invalid API key"),
+					}
 				}
 
 				for f.Kind() == reflect.Pointer {

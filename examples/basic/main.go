@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/nijaru/aku/docs"
 
@@ -70,5 +71,13 @@ func main() {
 	app.Handle("GET /docs", docs.SwaggerUIHandler("/openapi.json"))
 	fmt.Println("Server running on http://localhost:8080")
 	fmt.Println("API Docs available at http://localhost:8080/docs")
-	log.Fatal(http.ListenAndServe(":8080", app))
+	srv := &http.Server{
+		Addr:              ":8080",
+		Handler:           app,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
 }
