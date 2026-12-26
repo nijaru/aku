@@ -210,3 +210,35 @@ func TestSmallIdentityExcluded(t *testing.T) {
 		t.Fatal(rec.Header())
 	}
 }
+
+func TestIdentityForbidden(t *testing.T) {
+	for _, tc := range []struct {
+		accept, cache string
+		status, want  int
+	}{
+		{"*;q=0", "", 200, 406},
+		{"gzip;q=0, identity;q=0", "", 200, 406},
+		{"br, identity;q=0", "no-transform", 200, 406},
+		{"br, identity;q=0", "", 206, 406},
+		{"*;q=0", "", 204, 204},
+		{"*;q=0", "", 304, 304},
+		{"identity, *;q=0", "", 200, 200},
+	} {
+		h := compress.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", tc.cache)
+			w.Header().Set("Content-Length", "5")
+			w.WriteHeader(tc.status)
+			if tc.status == 200 || tc.status == 206 {
+				io.WriteString(w, "hello")
+			}
+		}))
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Accept-Encoding", tc.accept)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != tc.want ||
+			tc.want == 406 && (rec.Body.Len() != 0 || rec.Header().Get("Content-Length") != "") {
+			t.Errorf("%+v: %d %v %q", tc, rec.Code, rec.Header(), rec.Body.String())
+		}
+	}
+}

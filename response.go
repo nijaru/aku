@@ -342,11 +342,25 @@ func bodyless(status int) bool {
 		status == http.StatusNotModified
 }
 
+// A bodyless response still transfers ownership of its reader to Aku.
+func closeUnusedBody(body any) error {
+	if stream, ok := streamResponse(body); ok {
+		body = stream.Reader
+	}
+	if reader, ok := body.(io.ReadCloser); ok && !isNilReader(reader) {
+		return reader.Close()
+	}
+	return nil
+}
+
 func (p responsePlan) write(w http.ResponseWriter, r *http.Request, out any) error {
 	if p.contentType != "" {
 		setDefaultContentType(w, p.contentType)
 	}
 	if bodyless(p.status) && p.mode != responseBody && p.mode != responseStruct {
+		if err := closeUnusedBody(out); err != nil {
+			return err
+		}
 		w.WriteHeader(p.status)
 		return nil
 	}
@@ -422,7 +436,7 @@ func (p responsePlan) writeStruct(w http.ResponseWriter, r *http.Request, out an
 	var err error
 	if status < 200 || status > 599 {
 		err = fmt.Errorf("invalid response status %d", status)
-	} else if !body.IsValid() || bodyless(status) {
+	} else if !body.IsValid() {
 		w.WriteHeader(status)
 		return nil
 	} else {
@@ -445,6 +459,11 @@ func writeBodyValue(
 	contentType string,
 ) error {
 	if bodyless(status) && (!value.IsValid() || dereferenceType(value.Type()) != noContentType) {
+		if value.IsValid() {
+			if err := closeUnusedBody(value.Interface()); err != nil {
+				return err
+			}
+		}
 		w.WriteHeader(status)
 		return nil
 	}

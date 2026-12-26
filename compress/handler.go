@@ -59,6 +59,7 @@ type responseWriter struct {
 	http.ResponseWriter
 	coding    string
 	force     bool
+	rejected  bool
 	snapshot  http.Header
 	status    int
 	prefix    []byte
@@ -159,6 +160,26 @@ func (w *responseWriter) commit(compress bool) error {
 			}
 		}()
 	}
+	// If identity was excluded, never fall back to sending an unencoded
+	// representation. Pre-encoded responses belong to the underlying handler.
+	if w.force && !compress && h.Get("Content-Encoding") == "" {
+		switch w.status {
+		case http.StatusSwitchingProtocols,
+			http.StatusNoContent,
+			http.StatusResetContent,
+			http.StatusNotModified:
+		default:
+			if w.status != http.StatusPartialContent && w.eligible() {
+				compress = true
+			} else {
+				w.status = http.StatusNotAcceptable
+				w.rejected = true
+				for _, name := range []string{"Content-Length", "Content-Type", "Content-Range", "ETag", "Last-Modified", "Accept-Ranges", "Trailer"} {
+					h.Del(name)
+				}
+			}
+		}
+	}
 	h.Del(gzhttp.HeaderNoCompression)
 	vary(h)
 	if compress {
@@ -224,6 +245,9 @@ func (w *responseWriter) Write(p []byte) (int, error) {
 }
 
 func (w *responseWriter) write(p []byte) (int, error) {
+	if w.rejected {
+		return len(p), nil
+	}
 	var dst io.Writer = w.ResponseWriter
 	if w.encoder != nil {
 		dst = w.encoder

@@ -111,11 +111,11 @@ return aku.Response[Product]{
 
 Zero status uses the route default. Use tagged `status`, `header`, `cookie` and `body` fields when the individual response headers should appear in generated documentation. `WithResponseMediaType` changes the content type, not the serializer.
 
-Other representations include `aku.Text`, `aku.HTML`, `aku.Bytes`, `aku.NoContent`, `aku.Redirect`, `aku.FileResponse`, `aku.Stream` and `aku.SSE`. File responses use `http.ServeContent`. Reader responses close `io.ReadCloser` values after copying. `SSE.Send` produces events synchronously; return the first emit error and honor cancellation. `aku.Events(ch)` adapts an existing event channel. See [streaming](examples/streaming/main.go).
+Other representations include `aku.Text`, `aku.HTML`, `aku.Bytes`, `aku.NoContent`, `aku.Redirect`, `aku.FileResponse`, `aku.Stream` and `aku.SSE`. File responses use `http.ServeContent`. Reader responses close `io.ReadCloser` values even when a 204, 205 or 304 status suppresses the body. `SSE.Send` produces events synchronously; return the first emit error and honor cancellation. `aku.Events(ch)` adapts an existing event channel. See [streaming](examples/streaming/main.go).
 
 Typed endpoint failures use RFC 9457 problems. `Config.MapError` maps domain errors to `*problem.Details`; nil keeps the default mapping. `Config.ObserveError` receives the original handler error. After commitment, write failures are observed rather than replaced with another response. Unmatched paths and methods use native `ServeMux` 404 and 405 responses. Raw handlers own their responses.
 
-Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional Brotli, Zstandard or gzip compression. Partial content and `Cache-Control: no-transform` bypass compression. Eligible responses normally wait for 1024 bytes; an early flush sends the buffered prefix uncompressed. When the client excludes identity, eligible writes skip the size threshold.
+Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional Brotli, Zstandard or gzip compression. Partial content and `Cache-Control: no-transform` bypass compression. Eligible responses normally wait for 1024 bytes; an early flush sends the buffered prefix uncompressed. When the client excludes identity, eligible writes skip the size threshold. If no supported coding can be applied and identity is excluded, the middleware returns 406 instead of sending an unencoded body.
 
 ## Development
 
