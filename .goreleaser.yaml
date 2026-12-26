@@ -11,9 +11,6 @@ before:
 builds:
   - skip: true # Skip binary builds for a library
 
-archives:
-  - skip: true # Skip archives for a library
-
 changelog:
   sort: asc
   filters:
