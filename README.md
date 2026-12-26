@@ -115,7 +115,7 @@ Other representations include `aku.Text`, `aku.HTML`, `aku.Bytes`, `aku.NoConten
 
 Typed endpoint failures use RFC 9457 problems. `Config.MapError` maps domain errors to `*problem.Details`; nil keeps the default mapping. `Config.ObserveError` receives the original handler error. After commitment, write failures are observed rather than replaced with another response. Unmatched paths and methods use native `ServeMux` 404 and 405 responses. Raw handlers own their responses.
 
-Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional Brotli, Zstandard or gzip compression. Partial content and `Cache-Control: no-transform` bypass compression. Eligible responses normally wait for 1024 bytes; an early flush sends the buffered prefix uncompressed. When the client excludes identity, eligible writes skip the size threshold. If no supported coding can be applied and identity is excluded, the middleware returns 406 instead of sending an unencoded body.
+Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional Brotli, Zstandard or gzip compression. Partial content and `Cache-Control: no-transform` bypass compression. Eligible responses normally wait for 1024 bytes; an early flush sends the buffered prefix uncompressed. When the client excludes identity, eligible writes skip the size threshold. If no supported coding can be applied and identity is excluded, the middleware returns 406 instead of sending an unencoded body. Writes and `ResponseController.Flush` then return `http.ErrBodyNotAllowed` so producers can stop.
 
 ## Development
 
@@ -123,7 +123,7 @@ Requires Go 1.26.12 or later. This branch temporarily uses a sibling checkout of
 
 ```sh
 git clone https://github.com/nijaru/brotli.git ../brotli
-git -C ../brotli checkout --detach c5330902a8a4439f4cf17bb283b6a736c82459dc
+git -C ../brotli checkout --detach 03118a0fe1c4daeb62d9a27d07cb696778af4298
 ```
 
 - `make hooks` installs the repository formatting hook.

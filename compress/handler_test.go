@@ -211,6 +211,22 @@ func TestSmallIdentityExcluded(t *testing.T) {
 	}
 }
 
+func TestRejectedWriteStopsCopy(t *testing.T) {
+	h := compress.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n, err := io.Copy(w, strings.NewReader("rejected body"))
+		if n != 0 || !errors.Is(err, http.ErrBodyNotAllowed) {
+			t.Errorf("copy: %d, %v", n, err)
+		}
+	}))
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("Accept-Encoding", "*;q=0")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 406 || rec.Body.Len() != 0 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+}
+
 func TestIdentityForbidden(t *testing.T) {
 	for _, tc := range []struct {
 		accept, cache string

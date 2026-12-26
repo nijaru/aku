@@ -231,9 +231,6 @@ func (w *responseWriter) Write(p []byte) (int, error) {
 			if w.snapshot == nil {
 				w.snapshot = h.Clone()
 			}
-			if w.prefix == nil && len(p) > 0 {
-				w.prefix = make([]byte, 0, minSize)
-			}
 			w.prefix = append(w.prefix, p...)
 			return len(p), nil
 		}
@@ -246,7 +243,7 @@ func (w *responseWriter) Write(p []byte) (int, error) {
 
 func (w *responseWriter) write(p []byte) (int, error) {
 	if w.rejected {
-		return len(p), nil
+		return 0, http.ErrBodyNotAllowed
 	}
 	var dst io.Writer = w.ResponseWriter
 	if w.encoder != nil {
@@ -266,6 +263,9 @@ func (w *responseWriter) FlushError() error {
 	}
 	if err := w.commit(false); err != nil {
 		return err
+	}
+	if w.rejected {
+		return http.ErrBodyNotAllowed
 	}
 	if w.encoder != nil {
 		if w.err = w.encoder.Flush(); w.err != nil {

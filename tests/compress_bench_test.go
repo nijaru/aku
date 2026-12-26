@@ -26,3 +26,26 @@ func BenchmarkCompressBrotli(b *testing.B) {
 		h.ServeHTTP(httptest.NewRecorder(), req)
 	}
 }
+
+func BenchmarkSmallResponse(b *testing.B) {
+	body := []byte(`{"status":"ok"}`)
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+	})
+	for _, accept := range []string{"bare", "identity", "br"} {
+		b.Run(accept, func(b *testing.B) {
+			var h http.Handler = next
+			if accept != "bare" {
+				h = compress.Handler(next)
+			}
+			req := httptest.NewRequest("GET", "/", nil)
+			req.Header.Set("Accept-Encoding", accept)
+			b.ReportAllocs()
+			for b.Loop() {
+				h.ServeHTTP(httptest.NewRecorder(), req)
+			}
+		})
+	}
+}
