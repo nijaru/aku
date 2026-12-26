@@ -121,6 +121,7 @@ Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional B
 
 Requires Go 1.26.12 or later.
 
+- `make fmt-tools` installs the formatter versions used by CI. Put the Go binary directory first on `PATH`.
 - `make hooks` installs the repository formatting hook.
 - `make check` checks formatting, tests and builds.
 - `go test -race ./...` checks concurrent behavior.

@@ -1,4 +1,4 @@
-.PHONY: fmt fmt-check fmt-files hooks test build check
+.PHONY: fmt-tools fmt fmt-check fmt-files hooks test build check
 
 fmt:
 	@files="$$(git ls-files -z '*.go' | tr '\0' ' ')"; \
@@ -7,6 +7,11 @@ fmt:
 	else \
 		$(MAKE) fmt-files FILES="$$files"; \
 	fi
+
+fmt-tools:
+	go install golang.org/x/tools/cmd/goimports@v0.54.0
+	go install github.com/segmentio/golines@v0.13.0
+	go install mvdan.cc/gofumpt@v0.12.0
 
 fmt-files:
 	@if [ -z "$(FILES)" ]; then \
@@ -21,7 +26,9 @@ fmt-check:
 	if [ -z "$$files" ]; then \
 		echo "no tracked Go files to check"; \
 	else \
-		needs="$$( { goimports -l $$files; golines --base-formatter gofumpt --list-files $$files; } | sort -u )"; \
+		imports="$(goimports -l $files)" || exit 1; \
+		lines="$(golines --base-formatter gofumpt --list-files $files)" || exit 1; \
+		needs="$(printf '%s\n' "$imports" "$lines" | sort -u)"; \
 		if [ -n "$$needs" ]; then \
 			echo "formatting drift detected:"; \
 			printf '%s\n' "$$needs"; \
