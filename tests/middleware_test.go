@@ -2,7 +2,9 @@ package aku_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -247,4 +249,25 @@ func TestMiddleware_CORS(t *testing.T) {
 			ExpectHeader("Access-Control-Allow-Methods", "GET, POST").
 			ExpectHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers")
 	})
+}
+
+type failedFlush struct {
+	*httptest.ResponseRecorder
+	err error
+}
+
+func (w failedFlush) FlushError() error { return w.err }
+
+func TestMiddlewareForwardsFlushErrors(t *testing.T) {
+	want := errors.New("flush failed")
+	var got error
+	h := middleware.Recover(
+		middleware.Logger(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			got = http.NewResponseController(w).Flush()
+		})),
+	)
+	h.ServeHTTP(failedFlush{httptest.NewRecorder(), want}, httptest.NewRequest("GET", "/", nil))
+	if !errors.Is(got, want) {
+		t.Fatalf("flush: %v", got)
+	}
 }

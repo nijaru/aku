@@ -19,7 +19,7 @@ func isCompressible(ct string) bool {
 
 // Prefer the client's weights, breaking ties in server preference order.
 // An explicit coding always takes precedence over a wildcard, even at q=0.
-func selectCoding(header string) string {
+func selectCoding(header string) (coding string, identityForbidden bool) {
 	names := [...]string{"br", "zstd", "gzip", "identity", "*"}
 	weights := [...]float64{-1, -1, -1, -1, -1}
 
@@ -65,5 +65,5 @@ func selectCoding(header string) string {
 			best = name
 		}
 	}
-	return best
+	return best, weights[3] == 0 || (weights[3] < 0 && weights[4] == 0)
 }

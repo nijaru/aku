@@ -172,3 +172,41 @@ func TestFlushError(t *testing.T) {
 		}
 	})
 }
+
+func TestDeferredHeaders(t *testing.T) {
+	for _, explicit := range []bool{true, false} {
+		h := compress.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Value", "before")
+			w.Header().Set("Trailer", "X-End")
+			if explicit {
+				w.WriteHeader(201)
+			}
+			io.WriteString(w, "hello")
+			w.Header().Set("X-Value", "after")
+			w.Header().Set("X-End", "done")
+		}))
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Header.Set("Accept-Encoding", "br")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		res := rec.Result()
+		if res.Header.Get("X-Value") != "before" || res.Trailer.Get("X-End") != "done" {
+			t.Fatalf("headers: %v trailers: %v", res.Header, res.Trailer)
+		}
+	}
+}
+
+func TestSmallIdentityExcluded(t *testing.T) {
+	h := compress.Handler(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "hello") },
+		),
+	)
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("Accept-Encoding", "br,identity;q=0")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "br" {
+		t.Fatal(rec.Header())
+	}
+}

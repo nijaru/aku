@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -19,16 +20,17 @@ import (
 
 const minSize = 1024
 
-var brotliPool = brotli.NewWriterPool(6)
+var brotliPool = brotli.NewWriterPool(2)
 
 // Handler breaks quality ties in favor of Brotli, then Zstandard, then gzip. Flushing before the
-// first 1024 bytes commits the response without compression.
+// first 1024 bytes normally bypasses compression. An explicit refusal of identity
+// skips the size threshold for eligible bodies.
 func Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rw := &responseWriter{ResponseWriter: w}
 		if r.Method != http.MethodHead {
 			accept := strings.Join(r.Header.Values("Accept-Encoding"), ",")
-			rw.coding = selectCoding(accept)
+			rw.coding, rw.force = selectCoding(accept)
 		}
 		// Releasing a Brotli workspace never writes. Only finish streams on a
 		// normal return: a panic or hijack must not send buffered data or a trailer.
@@ -56,6 +58,8 @@ type encoder interface {
 type responseWriter struct {
 	http.ResponseWriter
 	coding    string
+	force     bool
+	snapshot  http.Header
 	status    int
 	prefix    []byte
 	committed bool
@@ -81,12 +85,15 @@ func (w *responseWriter) WriteHeader(status int) {
 	default:
 		if !w.eligible() {
 			w.commit(false)
+		} else {
+			// WriteHeader freezes the final headers even while the body is pending.
+			w.snapshot = w.Header().Clone()
 		}
 	}
 }
 
 func (w *responseWriter) eligible() bool {
-	h := w.Header()
+	h := w.pendingHeader()
 	if w.coding == "" || h.Get("Content-Range") != "" || h.Get("Content-Encoding") != "" ||
 		len(h[gzhttp.HeaderNoCompression]) > 0 {
 		return false
@@ -103,6 +110,13 @@ func (w *responseWriter) eligible() bool {
 		return isCompressible(ct)
 	}
 	return ct == "" || gzhttp.DefaultContentTypeFilter(ct)
+}
+
+func (w *responseWriter) pendingHeader() http.Header {
+	if w.snapshot != nil {
+		return w.snapshot
+	}
+	return w.Header()
 }
 
 func vary(h http.Header) {
@@ -123,6 +137,28 @@ func (w *responseWriter) commit(compress bool) error {
 	}
 	w.committed = true
 	h := w.Header()
+	if w.snapshot != nil {
+		late := h.Clone()
+		clear(h)
+		maps.Copy(h, w.snapshot)
+		w.snapshot = nil
+		// net/http reads trailer values from the live header after commitment.
+		defer func() {
+			for _, line := range h.Values("Trailer") {
+				for name := range strings.SplitSeq(line, ",") {
+					key := http.CanonicalHeaderKey(strings.TrimSpace(name))
+					if values, ok := late[key]; ok {
+						h[key] = values
+					}
+				}
+			}
+			for key, values := range late {
+				if strings.HasPrefix(key, http.TrailerPrefix) {
+					h[key] = values
+				}
+			}
+		}()
+	}
 	h.Del(gzhttp.HeaderNoCompression)
 	vary(h)
 	if compress {
@@ -157,17 +193,23 @@ func (w *responseWriter) Write(p []byte) (int, error) {
 		return 0, w.err
 	}
 	if w.status == 0 {
-		w.WriteHeader(http.StatusOK)
+		w.status = http.StatusOK
+		if !w.eligible() {
+			w.commit(false)
+		}
 	}
 	if !w.committed {
-		h := w.Header()
+		h := w.pendingHeader()
 		if len(p) > 0 && h.Get("Content-Type") == "" {
 			h.Set("Content-Type", http.DetectContentType(p))
 		}
 		compress := w.eligible()
 		// Never copy the threshold-crossing write. An error draining earlier
 		// writes means no bytes from this call have been consumed.
-		if compress && len(p) < minSize-len(w.prefix) {
+		if compress && !w.force && len(p) < minSize-len(w.prefix) {
+			if w.snapshot == nil {
+				w.snapshot = h.Clone()
+			}
 			if w.prefix == nil && len(p) > 0 {
 				w.prefix = make([]byte, 0, minSize)
 			}

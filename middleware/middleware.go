@@ -1,10 +1,8 @@
 package middleware
 
 import (
-	"bufio"
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,20 +46,20 @@ func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
-		lw := &loggingResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		lw := &statusCapture{ResponseWriter: w, code: http.StatusOK}
 
 		next.ServeHTTP(lw, r)
 
 		level := slog.LevelInfo
-		if lw.status >= 500 {
+		if lw.code >= 500 {
 			level = slog.LevelError
-		} else if lw.status >= 400 {
+		} else if lw.code >= 400 {
 			level = slog.LevelWarn
 		}
 		args := []any{
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
-			slog.Int("status", lw.status),
+			slog.Int("status", lw.code),
 			slog.Duration("duration", time.Since(start)),
 			slog.Int("size", lw.size),
 			slog.String("ip", r.RemoteAddr),
@@ -195,56 +193,6 @@ func CORS(opts CORSOptions) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-type loggingResponseWriter struct {
-	http.ResponseWriter
-	status      int
-	size        int
-	wroteHeader bool
-}
-
-func (w *loggingResponseWriter) WriteHeader(status int) {
-	if w.wroteHeader {
-		return
-	}
-	w.wroteHeader = true
-	w.status = status
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *loggingResponseWriter) Write(b []byte) (int, error) {
-	if !w.wroteHeader {
-		w.wroteHeader = true
-		w.status = http.StatusOK
-	}
-	n, err := w.ResponseWriter.Write(b)
-	w.size += n
-	return n, err
-}
-
-func (w *loggingResponseWriter) Flush() {
-	if !w.wroteHeader {
-		w.wroteHeader = true
-		w.status = http.StatusOK
-	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-func (w *loggingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, http.ErrNotSupported
-	}
-	w.wroteHeader = true
-	w.status = http.StatusSwitchingProtocols
-	return h.Hijack()
-}
-
-func (w *loggingResponseWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
 }
 
 // SecurityHeadersOptions configures the SecurityHeaders middleware.

@@ -8,7 +8,7 @@ import (
 
 type statusCapture struct {
 	http.ResponseWriter
-	code        int
+	code, size  int
 	wroteHeader bool
 }
 
@@ -30,25 +30,23 @@ func (w *statusCapture) Write(b []byte) (int, error) {
 		w.wroteHeader = true
 		w.code = http.StatusOK
 	}
-	return w.ResponseWriter.Write(b)
+	n, err := w.ResponseWriter.Write(b)
+	w.size += n
+	return n, err
 }
 
-func (w *statusCapture) Flush() {
+func (w *statusCapture) Flush() { _ = w.FlushError() }
+
+func (w *statusCapture) FlushError() error {
 	if !w.wroteHeader {
 		w.wroteHeader = true
 		w.code = http.StatusOK
 	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *statusCapture) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, http.ErrNotSupported
-	}
-	conn, rw, err := h.Hijack()
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
 	if err == nil {
 		w.wroteHeader = true
 		w.code = http.StatusSwitchingProtocols
