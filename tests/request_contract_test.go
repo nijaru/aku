@@ -2,6 +2,7 @@ package aku_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,4 +133,20 @@ func FuzzTypedBodyDoesNotPanic(f *testing.F) {
 			t.Fatalf("unexpected status %d", recorder.Code)
 		}
 	})
+}
+
+func BenchmarkMalformedJSON(b *testing.B) {
+	api := mustBuild(b, aku.Config{}, jsonRoute())
+	const payload = `{"name":"incomplete"`
+	req := httptest.NewRequest("POST", "/body", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	b.ReportAllocs()
+	for b.Loop() {
+		req.Body = io.NopCloser(strings.NewReader(payload))
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		if rec.Code != 422 {
+			b.Fatal(rec.Code)
+		}
+	}
 }

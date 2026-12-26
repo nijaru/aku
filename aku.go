@@ -166,6 +166,7 @@ func isNilHandler(handler http.Handler) bool {
 
 // Handle declares a standard HTTP handler using a "METHOD /path" pattern.
 func Handle(pattern string, h http.Handler, opts ...RouteOption) Route {
+	opts = slices.Clone(opts)
 	return Route{func(s scope) error {
 		method, path, ok := strings.Cut(pattern, " ")
 		if !ok || method == "" || path == "" {

@@ -337,12 +337,17 @@ func compileResponse[Out any](status int, contentType string) (responsePlan, err
 	return plan, nil
 }
 
+func bodyless(status int) bool {
+	return status == http.StatusNoContent || status == http.StatusResetContent ||
+		status == http.StatusNotModified
+}
+
 func (p responsePlan) write(w http.ResponseWriter, r *http.Request, out any) error {
 	if p.contentType != "" {
 		setDefaultContentType(w, p.contentType)
 	}
-	if p.status == http.StatusNoContent && p.mode != responseBody {
-		w.WriteHeader(http.StatusNoContent)
+	if bodyless(p.status) && p.mode != responseBody && p.mode != responseStruct {
+		w.WriteHeader(p.status)
 		return nil
 	}
 
@@ -400,7 +405,7 @@ func (p responsePlan) writeStruct(w http.ResponseWriter, r *http.Request, out an
 		switch field.kind {
 		case responseStatusField:
 			if value.Kind() == reflect.Pointer {
-				if !value.IsNil() {
+				if !value.IsNil() && value.Elem().Int() != 0 {
 					status = int(value.Elem().Int())
 				}
 			} else if value.Int() != 0 {
@@ -414,18 +419,22 @@ func (p responsePlan) writeStruct(w http.ResponseWriter, r *http.Request, out an
 			body = value
 		}
 	}
-	if body.IsValid() {
-		err := writeBodyValue(w, r, status, body, p.contentType)
-		if err != nil {
-			if _, committed := errors.AsType[*render.CommittedError](err); !committed {
-				clear(w.Header())
-				maps.Copy(w.Header(), before)
-			}
-		}
-		return err
+	var err error
+	if status < 200 || status > 599 {
+		err = fmt.Errorf("invalid response status %d", status)
+	} else if !body.IsValid() || bodyless(status) {
+		w.WriteHeader(status)
+		return nil
+	} else {
+		err = writeBodyValue(w, r, status, body, p.contentType)
 	}
-	w.WriteHeader(status)
-	return nil
+	if err != nil {
+		if _, committed := errors.AsType[*render.CommittedError](err); !committed {
+			clear(w.Header())
+			maps.Copy(w.Header(), before)
+		}
+	}
+	return err
 }
 
 func writeBodyValue(
@@ -435,6 +444,10 @@ func writeBodyValue(
 	value reflect.Value,
 	contentType string,
 ) error {
+	if bodyless(status) && (!value.IsValid() || dereferenceType(value.Type()) != noContentType) {
+		w.WriteHeader(status)
+		return nil
+	}
 	if value.IsValid() && value.CanInterface() {
 		if reader, ok := value.Interface().(io.Reader); ok {
 			if isNilReader(reader) {
@@ -500,6 +513,9 @@ func writeBodyValue(
 			if status == http.StatusOK {
 				noContent.Status = http.StatusNoContent
 			}
+		}
+		if noContent.Status < 200 || noContent.Status > 599 {
+			return fmt.Errorf("invalid response status %d", noContent.Status)
 		}
 		w.WriteHeader(noContent.Status)
 		return nil

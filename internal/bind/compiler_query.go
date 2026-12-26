@@ -168,11 +168,7 @@ func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Paramete
 					for k := range q {
 						if len(k) > len(subPrefix) && k[:len(subPrefix)] == subPrefix {
 							found = true
-							if consumed != nil {
-								// We don't mark individual keys here, sub-steps will do it
-							} else {
-								break
-							}
+							break
 						}
 					}
 					if !found {
@@ -187,7 +183,7 @@ func compileQueryLevel(typ reflect.Type, prefix string) ([]queryStep, []Paramete
 					}
 
 					f := v.Field(fieldIdx)
-					if f.Kind() == reflect.Pointer {
+					for f.Kind() == reflect.Pointer {
 						if f.IsNil() {
 							f.Set(reflect.New(f.Type().Elem()))
 						}

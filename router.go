@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 
 	"github.com/go-playground/validator/v10"
@@ -231,6 +232,7 @@ func register[In any, Out any](
 	handler Handler[In, Out],
 	opts ...RouteOption,
 ) Route {
+	opts = slices.Clone(opts)
 	return Route{func(r scope) error {
 		app := r.policy
 

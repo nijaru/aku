@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	openapiapi "github.com/nijaru/aku/openapi"
 )
@@ -104,6 +105,7 @@ func WithInternal() RouteOption {
 
 // WithTags adds OpenAPI tags to a route.
 func WithTags(tags ...string) RouteOption {
+	tags = slices.Clone(tags)
 	return func(m *routeMeta) {
 		m.tags = append(m.tags, tags...)
 	}
@@ -118,6 +120,7 @@ func WithTag(tag string) RouteOption {
 
 // WithSecurity adds OpenAPI security requirements to a route.
 func WithSecurity(security ...map[string][]string) RouteOption {
+	security = cloneSecurity(security)
 	return func(m *routeMeta) {
 		m.security = append(m.security, security...)
 	}
@@ -137,11 +140,17 @@ func WithSecurityName(name string) RouteOption {
 // and pattern still come from registration, and runtime behavior is unchanged.
 // The operation must define at least one response.
 func WithOpenAPIOperation(operation openapiapi.Operation) RouteOption {
+	err := validateOpenAPIOperation(&operation)
+	if err == nil {
+		operation = *cloneOpenAPIOperation(&operation)
+	}
 	return func(m *routeMeta) {
 		if m.openapiError == nil {
-			m.openapiError = validateOpenAPIOperation(&operation)
+			m.openapiError = err
 		}
-		m.openapi = cloneOpenAPIOperation(&operation)
+		if err == nil {
+			m.openapi = &operation
+		}
 	}
 }
 
@@ -150,11 +159,17 @@ func WithOpenAPIOperation(operation openapiapi.Operation) RouteOption {
 // order. Existing response fields are preserved unless the patch supplies the
 // same content type or header name.
 func WithOpenAPIPatch(patch openapiapi.OperationPatch) RouteOption {
+	err := validateOpenAPIOperationPatch(patch)
+	if err == nil {
+		patch = cloneOpenAPIOperationPatch(patch)
+	}
 	return func(m *routeMeta) {
 		if m.openapiError == nil {
-			m.openapiError = validateOpenAPIOperationPatch(patch)
+			m.openapiError = err
 		}
-		m.openapiPatches = append(m.openapiPatches, cloneOpenAPIOperationPatch(patch))
+		if err == nil {
+			m.openapiPatches = append(m.openapiPatches, patch)
+		}
 	}
 }
 
@@ -162,6 +177,7 @@ func WithOpenAPIPatch(patch openapiapi.OperationPatch) RouteOption {
 // Body section decodes as JSON. application/json remains accepted. The values
 // are also emitted in the route's OpenAPI requestBody.
 func WithJSONRequestMediaTypes(mediaTypes ...string) RouteOption {
+	mediaTypes = slices.Clone(mediaTypes)
 	return func(m *routeMeta) {
 		m.requestMediaTypes = append(m.requestMediaTypes, mediaTypes...)
 	}
@@ -179,6 +195,7 @@ func WithResponseMediaType(mediaType string) RouteOption {
 
 // WithMiddleware adds route-local middleware.
 func WithMiddleware(mw ...func(http.Handler) http.Handler) RouteOption {
+	mw = slices.Clone(mw)
 	return func(m *routeMeta) {
 		m.middleware = append(m.middleware, mw...)
 	}

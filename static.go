@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,7 @@ func Static(prefix, root string, opts ...RouteOption) Route {
 
 // StaticFS serves a filesystem at prefix.
 func StaticFS(path string, fs http.FileSystem, opts ...RouteOption) Route {
+	opts = slices.Clone(opts)
 	return Route{func(s scope) error {
 		prefix := s.prefix + path
 		if fs == nil {

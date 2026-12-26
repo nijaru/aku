@@ -105,11 +105,7 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 						if len(k) > len(subPrefix) &&
 							strings.EqualFold(k[:len(subPrefix)], subPrefix) {
 							found = true
-							if consumed != nil {
-								// Sub-steps will mark individual keys
-							} else {
-								break
-							}
+							break
 						}
 					}
 					if !found {
@@ -124,7 +120,7 @@ func compileHeaderLevel(typ reflect.Type, prefix string) ([]headerStep, []Parame
 					}
 
 					f := v.Field(fieldIdx)
-					if f.Kind() == reflect.Pointer {
+					for f.Kind() == reflect.Pointer {
 						if f.IsNil() {
 							f.Set(reflect.New(f.Type().Elem()))
 						}

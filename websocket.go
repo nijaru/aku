@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -41,6 +42,7 @@ func WS[In any, Msg any](
 	handler WebsocketHandler[In, Msg],
 	opts ...RouteOption,
 ) Route {
+	opts = slices.Clone(opts)
 	return Route{func(r scope) error {
 		app := r.policy
 
