@@ -18,23 +18,10 @@ jobs:
     name: Validate
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: aku
     steps:
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          path: aku
-          persist-credentials: false
-
-      # The local replacement needs a sibling until Brotli is tagged.
-      - name: Checkout Brotli
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: nijaru/brotli
-          ref: 03118a0fe1c4daeb62d9a27d07cb696778af4298
-          path: brotli
           persist-credentials: false
 
       - name: Set up Go
@@ -42,7 +29,6 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: true
-          cache-dependency-path: aku/go.sum
 
       - name: Verify modules
         run: |
@@ -68,7 +54,6 @@ jobs:
         with:
           version: "2026.1"
           install-go: false
-          working-directory: aku
 
       - name: Vulnerability scan
         run: govulncheck ./...

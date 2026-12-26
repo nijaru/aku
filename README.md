@@ -119,12 +119,7 @@ Use `compress.Handler(api)` from `github.com/nijaru/aku/compress` for optional B
 
 ## Development
 
-Requires Go 1.26.12 or later. This branch temporarily uses a sibling checkout of `github.com/nijaru/brotli` at `../brotli` through a local `go.mod` replacement. CI checks out the pinned sibling revision. To reproduce that layout locally, run these commands from a fresh Aku checkout before building:
-
-```sh
-git clone https://github.com/nijaru/brotli.git ../brotli
-git -C ../brotli checkout --detach 03118a0fe1c4daeb62d9a27d07cb696778af4298
-```
+Requires Go 1.26.12 or later.
 
 - `make hooks` installs the repository formatting hook.
 - `make check` checks formatting, tests and builds.
